@@ -142,6 +142,7 @@ var (
 	_ runtimeDestroyer = (*ecsRuntime)(nil)
 	_ runtimeDestroyer = (*ecsEC2Runtime)(nil)
 	_ runtimeDestroyer = (*kubeRuntime)(nil)
+	_ runtimeDestroyer = (*nomadRuntime)(nil)
 )
 
 // RuntimeFactory is the single construction seam for the Runtime port. Every call
@@ -201,7 +202,8 @@ type AgentAddrHealer interface{ HealAgentAddr(ctx context.Context) }
 // launch type with a pool of slots and a persistent per-user EBS home (docs/log/64,
 // ADR 0045 decision 10); "native" / "wsl" → containerless host processes for
 // Docker-less WSL2 / dev hosts (single-user only; docs/log/34); "kubernetes" / "k8s" → a
-// StatefulSet per workspace in one namespace of the cluster the CP runs in (ADR 0106).
+// StatefulSet per workspace in one namespace of the cluster the CP runs in (ADR 0106);
+// "nomad" → one job per workspace on a generic HashiCorp Nomad cluster (ADR 0141).
 // Unknown profiles fail
 // fast at boot rather than silently defaulting to Docker. The docker factory
 // captures the manager's template fields by value, so it MUST be built after
@@ -235,7 +237,9 @@ func NewFactory(profile string, mcfg Config) (RuntimeFactory, error) {
 		return newNativeFactory(mcfg)
 	case "kubernetes", "k8s":
 		return newKubeFactory(mcfg)
+	case "nomad":
+		return newNomadFactory(mcfg)
 	default:
-		return nil, fmt.Errorf("unknown AF_RUNTIME profile %q (want local|ecs|ecs-ec2|native|kubernetes)", profile)
+		return nil, fmt.Errorf("unknown AF_RUNTIME profile %q (want local|ecs|ecs-ec2|native|kubernetes|nomad)", profile)
 	}
 }

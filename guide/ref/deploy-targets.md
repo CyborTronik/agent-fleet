@@ -18,10 +18,24 @@ Compare the workspace runtimes, storage, and supported capabilities by deploymen
 | `ecs` | AWS ECS task on Fargate | EFS | Use it for AWS deployments that require no instance management. |
 | `ecs-ec2` | ECS task on a pooled EC2 slot | Per-user EBS volume | Use it on AWS when lower startup latency or higher disk performance justifies managing instances, or frequent starts make Fargate's NAT image pulls costly. See [Fargate starts are billed by the NAT](../operate/choose.md#fargate-starts-are-billed-by-the-nat). |
 | `kubernetes` | Pod in a dedicated StatefulSet per workspace | Per-user persistent block volume and a separate volume for logins and Claude state | The preview supports existing Kubernetes operators and Google Cloud deployments with workspaces that scale to zero. GKE Standard is the first cluster type verified. |
+| `nomad` | Container in a Nomad job, one job per workspace | A bind-mounted directory of the node's disk, or a volume the cluster's storage owns | The preview supports existing Nomad clusters. It needs neither Consul nor a CNI plugin, and the Control Plane reaches each workspace by an address it chose itself. |
 
 The runtime also accepts `local` for `docker`, `wsl` for `native`, `aws` for `ecs`, and `k8s` for `kubernetes`. An unrecognized profile causes startup to fail. The runtime has no fallback profile.
 
 Select `ecs-ec2` explicitly to use the six-resource EC2 pool workspace in place of the two-resource Fargate workspace. Restore `ecs` to return to Fargate. This rollback requires only a profile change.
+
+### Nomad preview
+
+> [!NOTE]
+> The `nomad` runtime is in preview. Production use is unsupported. What a deployment
+> needs, and the acceptance run that moves it past preview, are in
+> [deploy/nomad/README.md](../../deploy/nomad/README.md).
+
+A workspace is one Nomad job at Count 0 or 1, and the job's own `Meta` records the port the
+Control Plane chose for it, so a restarted or second Control Plane recovers every workspace
+from the cluster alone. There is no `service` block: on a cluster without Consul one would
+block the evaluation and the workspace would never place. ADR 0150 records the decisions
+and what they cost.
 
 ### Kubernetes preview on GKE
 
@@ -40,22 +54,22 @@ For `docker`, use Docker Desktop, OrbStack, or Colima with `deploy/compose/docke
 
 ## Capability differences
 
-| Capability | docker | native | ecs | ecs-ec2 | kubernetes (preview) |
-|---|:--:|:--:|:--:|:--:|:--:|
-| Isolation between users | ✓ | — | ✓ | ✓ | ✓ |
-| Per-user CPU / memory limits | ✓ | — | ✓ | ✓ | ✓ |
-| Per-user disk sizing | — | — | ✓ | ✓ | ✓¹¹ |
-| Idle auto-stop | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Stop and restart with home preserved | ✓ | ✓ | ✓ | ✓ | ✓ |
-| User guide in the workspace | ✓¹ | ✓¹ | ✓² | ✓² | ✓² |
-| Browser pane | ✓ | ✓³ | —¹² | ✓ | —¹² |
-| Cost attribution per member | — | — | ✓ | ✓ | — |
-| Deployment-provided image engine | ✓⁴ | ✓⁴ | — | ✓⁵ | ✓⁴ |
-| Deployment-provided chat engine | ✓⁶ | ✓⁶ | — | ✓⁶ | ✓⁶ |
-| Member Recreate and Clean home (Danger zone) | ✓ | ✓ | ✓⁷ | ✓¹⁰ | ✓¹³ |
-| Clean home by an administrator (offboarding) | ✓ | ✓ | ✓⁷ | ✓⁸ | ✓¹³ |
-| Member home backup deletion | — | — | — | ✓⁹ | — |
-| AWS KMS protection for Control Plane secrets | — | — | ✓¹⁴ | ✓¹⁴ | — |
+| Capability | docker | native | ecs | ecs-ec2 | kubernetes (preview) | nomad (preview) |
+|---|:--:|:--:|:--:|:--:|:--:| :--: |
+| Isolation between users | ✓ | — | ✓ | ✓ | ✓ | ✓ |
+| Per-user CPU / memory limits | ✓ | — | ✓ | ✓ | ✓ | ✓ |
+| Per-user disk sizing | — | — | ✓ | ✓ | ✓¹¹ | — |
+| Idle auto-stop | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Stop and restart with home preserved | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| User guide in the workspace | ✓¹ | ✓¹ | ✓² | ✓² | ✓² | ✓² |
+| Browser pane | ✓ | ✓³ | —¹² | ✓ | —¹² | ✓¹⁵ |
+| Cost attribution per member | — | — | ✓ | ✓ | — | — |
+| Deployment-provided image engine | ✓⁴ | ✓⁴ | — | ✓⁵ | ✓⁴ | ✓⁴ |
+| Deployment-provided chat engine | ✓⁶ | ✓⁶ | — | ✓⁶ | ✓⁶ | ✓⁶ |
+| Member Recreate and Clean home (Danger zone) | ✓ | ✓ | ✓⁷ | ✓¹⁰ | ✓¹³ | — |
+| Clean home by an administrator (offboarding) | ✓ | ✓ | ✓⁷ | ✓⁸ | ✓¹³ | — |
+| Member home backup deletion | — | — | — | ✓⁹ | — | — |
+| AWS KMS protection for Control Plane secrets | — | — | ✓¹⁴ | ✓¹⁴ | — | — |
 
 ### Guide delivery and browser support
 
@@ -64,6 +78,10 @@ For `docker`, use Docker Desktop, OrbStack, or Colima with `deploy/compose/docke
 ² The container fetches the same guide tree from an internal Control Plane endpoint because the runtime cannot mount a host path into the task.
 
 ³ The lightweight `native` image omits Chromium. The runtime downloads it on demand at first use.
+
+¹⁵ The `nomad` runtime does not withhold the browser pane, and runs the same image with the
+Docker driver's defaults. Whether a sandboxed Chromium starts is the operator's cluster's
+answer; the Console offers the pane either way.
 
 ¹² Kubernetes and Fargate disable the browser pane, Chromium attachments, and headless Chromium. Kubernetes Pod Security `restricted` prevents Chromium's sandbox from using the setuid helper or user namespaces. Fargate does not allow the `SYS_ADMIN` capability, so its default seccomp profile blocks user namespaces and its setuid helper lacks the required capability.
 
@@ -124,6 +142,7 @@ See the target-specific procedures in [Operate Agent Fleet](../operate/README.md
 | ecs / ecs-ec2 | [deploy/aws/ecs/README.md](../../deploy/aws/ecs/README.md) |
 | a single EC2 VM running compose | [Deploy on a single EC2 instance](../operate/aws-ec2-single.md) |
 | kubernetes (preview; GKE, and other clusters) | [deploy/kubernetes/README.md](../../deploy/kubernetes/README.md) |
+| nomad (preview; any Nomad cluster) | [deploy/nomad/README.md](../../deploy/nomad/README.md) |
 
 `ec2-single` uses the `docker` profile on a self-managed EC2 instance. Use it to deploy on AWS while managing the VM directly.
 

@@ -18,14 +18,14 @@ make_repo() {  # <dir>
   local r="$1"
   mkdir -p "$r/guide/operate/compose" "$r/deploy/release/notes" \
     "$r/deploy/compose" "$r/deploy/native" "$r/deploy/local" "$r/deploy/aws/ecs" \
-    "$r/deploy/aws/ec2-single" "$r/deploy/kubernetes"
+    "$r/deploy/aws/ec2-single" "$r/deploy/kubernetes" "$r/deploy/nomad"
   cp "$SRC" "$(dirname "$SRC")/md-links.awk" "$(dirname "$SRC")/pin-md-links.sh" "$r/deploy/release/"
   printf '# Ops\n' > "$r/guide/operate/README.md"
   printf '# Install\n' > "$r/guide/operate/compose/install.md"
   printf '# S\n' > "$r/deploy/release/notes/SUMMARY.md"
   printf '# S\n' > "$r/deploy/release/notes/SUMMARY.ja.md"
   : > "$r/deploy/release/notes/index.tsv"
-  for f in native/README.md local/README-wsl.md aws/ecs/README.md aws/ec2-single/README.md kubernetes/README.md; do
+  for f in native/README.md local/README-wsl.md aws/ecs/README.md aws/ec2-single/README.md kubernetes/README.md nomad/README.md; do
     printf '# x\n' > "$r/deploy/$f"
   done
   cat > "$r/deploy/compose/README.md" <<'MD'

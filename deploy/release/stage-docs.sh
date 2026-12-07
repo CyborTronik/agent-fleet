@@ -64,6 +64,7 @@ RUNBOOKS=(
   "aws-ecs:deploy/aws/ecs/README.md"
   "aws-ec2-single:deploy/aws/ec2-single/README.md"
   "kubernetes:deploy/kubernetes/README.md"
+  "nomad:deploy/nomad/README.md"
 )
 RB="$DEST/operate/runbooks"
 REPO_URL="https://github.com/k-k1/agent-fleet"
@@ -126,6 +127,7 @@ from inside a workspace.
 | [aws-ecs.md](aws-ecs.md) | ecs / ecs-ec2 | `deploy/aws/ecs/README.md` |
 | [aws-ec2-single.md](aws-ec2-single.md) | compose on a single EC2 VM | `deploy/aws/ec2-single/README.md` |
 | [kubernetes.md](kubernetes.md) | kubernetes (GKE first) | `deploy/kubernetes/README.md` |
+| [nomad.md](nomad.md) | nomad (any Nomad cluster) | `deploy/nomad/README.md` |
 
 These are **copies**, made when the release is built. The procedures themselves are
 the pages of [operate/](../README.md).

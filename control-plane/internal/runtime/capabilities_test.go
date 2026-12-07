@@ -123,3 +123,54 @@ func TestKubernetesCapabilities(t *testing.T) {
 }
 
 func implements[T any](v any) bool { _, ok := v.(T); return ok }
+
+// The nomad profile's claims, both directions (ADR 0150). The not-claiming half is the
+// important one: every interface the CP branches on is a feature the Console offers, so an
+// adapter that claimed one it cannot keep would show a button that always fails.
+func TestNomadCapabilities(t *testing.T) {
+	rt := any((*nomadRuntime)(nil))
+	f := any((*nomadFactory)(nil))
+	for name, ok := range map[string]bool{
+		"TaskCounter":     implements[TaskCounter](rt),
+		"BootPhase":       implements[interface{ BootPhase() string }](rt),
+		"AddressReporter": implements[AddressReporter](rt),
+		"SizingProfile":   implements[interface{ SizingProfile() WorkspaceSizing }](f),
+		"CostProfile":     implements[interface{ CostProfile() CostProfile }](f),
+		"WorkspaceImage":  implements[interface{ WorkspaceImage() string }](f),
+	} {
+		if !ok {
+			t.Errorf("the nomad adapter does not claim %s", name)
+		}
+	}
+	for name, ok := range map[string]bool{
+		"DocsMounter":           implements[DocsMounter](rt),
+		"MachineProfile":        implements[interface{ MachineProfile() WorkspaceMachine }](rt),
+		"AcquireOperationFence": implements[runtimeOperationFencer](rt),
+		"StartFencer":           implements[StartFencer](rt),
+		"LaunchBudgeter":        implements[LaunchBudgeter](rt),
+		"BeginHibernate":        implements[interface{ BeginHibernate(context.Context) error }](rt),
+		"BackupHome": implements[interface {
+			BackupHome(context.Context, time.Duration) error
+		}](rt),
+		"homeBackupKeeper": implements[homeBackupKeeper](rt),
+		"homeWipeGate":     implements[homeWipeGate](rt),
+		"GoldenBakePool":   implements[GoldenBakePool](f),
+		"WipeHome":         implements[homeWiper](rt),
+		"EraseHome":        implements[homeEraser](rt),
+		"ResizeHome": implements[interface {
+			ResizeHome(context.Context) (HomeResize, error)
+		}](rt),
+		"browserless":            implements[interface{ BrowserUnavailable() string }](rt),
+		"Stale":                  implements[interface{ Stale(context.Context) bool }](rt),
+		"runtimeOperationFencer": implements[runtimeOperationFencer](rt),
+	} {
+		if ok {
+			t.Errorf("the nomad adapter claims %s", name)
+		}
+	}
+	// The home is the cluster's storage, which this adapter cannot reach: no home operation
+	// may be offered, and the Console reads exactly this.
+	if ops := HomeOperationsOf(&nomadFactory{cfg: &nomadConfig{}}); ops != (HomeOperations{}) {
+		t.Errorf("HomeOperationsOf(nomad) = %+v, want nothing claimed", ops)
+	}
+}

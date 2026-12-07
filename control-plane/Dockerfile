@@ -95,6 +95,7 @@ COPY deploy/local/README-wsl.md         deploy/local/
 COPY deploy/aws/ecs/README.md           deploy/aws/ecs/
 COPY deploy/aws/ec2-single/README.md    deploy/aws/ec2-single/
 COPY deploy/kubernetes/README.md        deploy/kubernetes/
+COPY deploy/nomad/README.md             deploy/nomad/
 RUN bash deploy/release/stage-docs.sh /out/docs
 
 # --- 4. runtime --------------------------------------------------------------

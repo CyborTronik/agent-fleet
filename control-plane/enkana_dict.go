@@ -84,6 +84,7 @@ var techKana = map[string]string{
 	"mongodb":    "モンゴディービー",
 	"docker":     "ドッカー",
 	"kubernetes": "クーバネティス",
+	"nomad":      "ノーマッド",
 	"k8s":        "ケーエイツエス",
 	"terraform":  "テラフォーム",
 	"ansible":    "アンシブル",
