@@ -249,16 +249,20 @@ awk '/boot-install npm-recover [|][|] echo/{r=NR} /npm uninstall -g/{u=NR} END{e
 # The step is exactly this stanza, at the top of the start (no condition added to the call or the
 # line before it can skip it on the starts that most need it), and it runs: the stanza is cut out
 # of the entrypoint and executed against the stub Agent.
-awk '/^NPM_RECOVER_WA=/{on=1} on{print} on&&/^fi$/{exit}' "$ENTRY" >"$T/recover.sh"
+# The stanza now calls bi_boot, so the slice carries the budget helpers ahead of it:
+# the helpers' definitions, then the stanza itself.
+awk '/^# Wall-clock budget for this section/{on=1} on{print} on&&/^# npm_wa /{exit}' "$ENTRY" >"$T/budget.sh"
+awk '/^NPM_RECOVER_WA=/{on=1} on{print} on&&/^fi$/{exit}' "$ENTRY" >"$T/stanza.sh"
+cat "$T/budget.sh" "$T/stanza.sh" >"$T/recover.sh"
 want='NPM_RECOVER_WA="${BI_AGENT_BIN:-/usr/local/bin/workspace-agent}"
 if [ -x "$NPM_RECOVER_WA" ]; then
-  "$NPM_RECOVER_WA" boot-install npm-recover || echo "[entrypoint] WARN: npm boot-install npm-recover exited $? (continuing)"
+  bi_boot "$NPM_RECOVER_WA" boot-install npm-recover || echo "[entrypoint] WARN: npm boot-install npm-recover exited $? (continuing)"
 elif [ -e "$HOME/.local/.af-npm-update" ]; then
   # Without the Agent nothing can settle the backups the marker records; the OFF branch
   # (its npm uninstall) must not run over a tree that is mid-update.
   echo "[entrypoint] WARN: the Agent binary is missing; the backups of an earlier npm update are not settled"
 fi'
-[ "$(cat "$T/recover.sh")" = "$want" ] || fail "npm-recover: the stanza in entrypoint.sh changed"
+[ "$(cat "$T/stanza.sh")" = "$want" ] || fail "npm-recover: the stanza in entrypoint.sh changed"
 prev_code() { awk '/^[ \t]*#/ || /^[ \t]*$/ { next } /^NPM_RECOVER_WA=/ { print last; exit } { last=$0 }' "$1"; }
 case "$(prev_code "$ENTRY")" in
   *then|*do|*else|*'{'|*'&&'|*'||') fail "npm-recover: wrapped in a condition ($(prev_code "$ENTRY"))" ;;

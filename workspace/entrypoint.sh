@@ -400,6 +400,30 @@ if [ "$BI_STATUS" != /dev/null ]; then export AF_BOOT_INSTALL_STATUS="$BI_STATUS
 # that would download or install (the claude fallback, the self-update opt-in) honours it too.
 BI_LOW_SPACE=0
 bi_note() { printf '%s\t%s\t%s\n' "$1" "$2" "${3:-}" >> "$BI_STATUS" 2>/dev/null || true; }
+
+# Wall-clock budget for this section: every download below runs synchronously before
+# `exec workspace-agent`, and a distribution network can stall (SYN drop) rather than
+# fail, in which case npm and the Agent's boot-install retry on their own clock for
+# minutes per CLI while the Agent never binds. Measured 2026-12-08: a fresh home on a
+# node whose egress to the distribution hosts stalls left the workspace agent silent
+# indefinitely, while the same image with a seeded home (or healthy egress) installed in
+# ~80 s and bound. Each step therefore runs under the section's remaining budget; an
+# expired budget skips the remaining steps with the status recording them, and the next
+# start retries — the mechanism this section already accepts. AF_BOOT_INSTALL_BUDGET_SEC=0
+# lifts the cap (the pre-2026-12-08 behaviour).
+BI_BUDGET_SEC="${AF_BOOT_INSTALL_BUDGET_SEC:-240}"
+BI_BUDGET_DEADLINE=$(( $(date +%s) + BI_BUDGET_SEC ))
+bi_remaining() {
+  if [ "$BI_BUDGET_SEC" = 0 ]; then echo 86400; return 0; fi
+  echo $(( BI_BUDGET_DEADLINE - $(date +%s) ))
+}
+# bi_boot <command...>: one boot-install step under the remaining budget; 124 = budget spent.
+bi_boot() {
+  local rem
+  rem=$(bi_remaining)
+  [ "$rem" -gt 0 ] || return 124
+  timeout "$rem" "$@"
+}
 # cli_usable <tool> — an installed copy that can run now: a regular executable file (symlinks
 # followed, so a dangling link or a directory does not count) that answers --version, asked the
 # way the install decision above asks (agy's env mask, cursor's bundle check). The status name
@@ -506,7 +530,7 @@ npm_wa() {
   local wa="${BI_AGENT_BIN:-/usr/local/bin/workspace-agent}" rc=0 c gone list="$NPM_CLIS"
   [ "$1" = npm-verify ] && [ "${2:-}" != --present ] && [ $# -gt 1 ] && list="${*:2}"
   if [ -x "$wa" ]; then
-    "$wa" boot-install "$@" || rc=$?
+    bi_boot "$wa" boot-install "$@" || rc=$?
   else
     rc=127; echo "[entrypoint] WARN: the Agent binary is missing; npm boot-install $1 skipped"
   fi
@@ -541,7 +565,7 @@ npm_wa() {
 # branch's pinned install would otherwise act on a tree that is not the member's.
 NPM_RECOVER_WA="${BI_AGENT_BIN:-/usr/local/bin/workspace-agent}"
 if [ -x "$NPM_RECOVER_WA" ]; then
-  "$NPM_RECOVER_WA" boot-install npm-recover || echo "[entrypoint] WARN: npm boot-install npm-recover exited $? (continuing)"
+  bi_boot "$NPM_RECOVER_WA" boot-install npm-recover || echo "[entrypoint] WARN: npm boot-install npm-recover exited $? (continuing)"
 elif [ -e "$HOME/.local/.af-npm-update" ]; then
   # Without the Agent nothing can settle the backups the marker records; the OFF branch
   # (its npm uninstall) must not run over a tree that is mid-update.
@@ -587,8 +611,8 @@ if [ "$LEAN_CLIS" = 1 ]; then
   RTK_WA="${BI_AGENT_BIN:-/usr/local/bin/workspace-agent}"
   if [ -x "$RTK_WA" ]; then
     rtk_rc=0
-    if [ "$REPIN" = 1 ]; then "$RTK_WA" boot-install rtk --repin || rtk_rc=$?
-    else "$RTK_WA" boot-install rtk || rtk_rc=$?; fi
+    if [ "$REPIN" = 1 ]; then bi_boot "$RTK_WA" boot-install rtk --repin || rtk_rc=$?
+    else bi_boot "$RTK_WA" boot-install rtk || rtk_rc=$?; fi
     case "$rtk_rc" in
       0|1) ;;
       3) BI_LOW_SPACE=1 ;;
@@ -608,8 +632,8 @@ if [ "$LEAN_CLIS" = 1 ]; then
   # recorded to $AF_BOOT_INSTALL_STATUS. Exit 3 = skipped for lack of space, as for rtk.
   if [ -x "$RTK_WA" ]; then
     agy_rc=0
-    if [ "$REPIN" = 1 ]; then "$RTK_WA" boot-install agy --repin || agy_rc=$?
-    else "$RTK_WA" boot-install agy || agy_rc=$?; fi
+    if [ "$REPIN" = 1 ]; then bi_boot "$RTK_WA" boot-install agy --repin || agy_rc=$?
+    else bi_boot "$RTK_WA" boot-install agy || agy_rc=$?; fi
     case "$agy_rc" in
       0|1) ;;
       3) BI_LOW_SPACE=1 ;;
@@ -629,8 +653,8 @@ if [ "$LEAN_CLIS" = 1 ]; then
   # recorded to $AF_BOOT_INSTALL_STATUS. Exit 3 = skipped for lack of space, as for rtk.
   if [ -x "$RTK_WA" ]; then
     cur_rc=0
-    if [ "$REPIN" = 1 ]; then "$RTK_WA" boot-install cursor --repin || cur_rc=$?
-    else "$RTK_WA" boot-install cursor || cur_rc=$?; fi
+    if [ "$REPIN" = 1 ]; then bi_boot "$RTK_WA" boot-install cursor --repin || cur_rc=$?
+    else bi_boot "$RTK_WA" boot-install cursor || cur_rc=$?; fi
     case "$cur_rc" in
       0|1) ;;
       3) BI_LOW_SPACE=1 ;;
