@@ -357,6 +357,8 @@ workspace-tests: ## The workspace script gates (ci.yml's workspace-agent job)
 	@./workspace/entrypoint-boot-install-test.sh
 	@bash -n workspace/entrypoint-boot-status-test.sh
 	@./workspace/entrypoint-boot-status-test.sh
+	@bash -n workspace/entrypoint-start-budget-test.sh
+	@./workspace/entrypoint-start-budget-test.sh
 	@bash -n workspace/dockerfile-fontconfig-cache-test.sh
 	@./workspace/dockerfile-fontconfig-cache-test.sh
 	@bash -n workspace/af-arch-repair.sh

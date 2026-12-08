@@ -21,7 +21,13 @@ mkdir -p "$T/bin"
 ln -s "$HERE/af-arch-repair.sh" "$T/bin/af-arch-repair"
 
 BLOCK="$T/block.sh"
-awk '/^# --- Automatic repair after an architecture change/{on=1} /^workspace-agent notify-arch-residue/{on=0} on' "$ENTRY" > "$BLOCK"
+# The repair block calls sn_boot (the shared pre-exec network budget, entrypoint's
+# AF_START_NET_BUDGET_SEC). Slice the helper block in front of it, so the test drives the real
+# wrapper: a wrapper that refuses to run the repair would fail these checks instead of hiding.
+sn_start=$(grep -n '^SN_BUDGET_SEC=' "$ENTRY" | cut -d: -f1)
+sn_end=$(grep -n '^sn_boot()' "$ENTRY" | cut -d: -f1)
+sed -n "${sn_start},$((sn_end + 6))p" "$ENTRY" > "$BLOCK"
+awk '/^# --- Automatic repair after an architecture change/{on=1} /^workspace-agent notify-arch-residue/{on=0} on' "$ENTRY" >> "$BLOCK"
 for needle in 'af-arch-repair --due' 'AF_ARCH_REPAIR_AUTO=change' 'AF_ARCH_REPAIR_AUTO=retry' 'arch-repair-change'; do
   grep -q -- "$needle" "$BLOCK" || { echo "FAIL: repair slice lacks '$needle'; fix the awk range" >&2; exit 1; }
 done

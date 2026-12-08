@@ -13,8 +13,30 @@
 #   CLAUDE_INSTALL=0      … skip the claude install/update step (offline / lightweight checks;
 #                           the lean boot-install still runs)
 #   CLAUDE_AUTO_UPDATE=0  … skip the start-time `claude update` of a non-lean ~/.local claude
+#   AF_START_NET_BUDGET_SEC=N … wall-clock cap (default 180) for EVERY network step this script
+#                           runs before it execs the Agent (toolchain installs, claude update,
+#                           arch repair). Spent budget skips the step with a WARN and leaves its
+#                           marker/absence behind, so the next start retries; 0 lifts the cap.
+#                           Measured 2026-12-08: a node whose egress drops SYNs (not REFUSED)
+#                           kept this script busy for 20+ minutes past every instalment, the
+#                           Agent never bound, and the Console read the workspace as a dead
+#                           relay while Nomad still called the alloc `running`.
 set -e
 export PATH="$HOME/.local/bin:$PATH"
+
+# Keep one start's output where a reader can reach it. `docker logs` on a client node is
+# exactly what an operator cannot get here (no SSH, and the cluster's node ACLs deny the
+# log endpoint), and this script is the only thing that can say WHICH step kept the Agent
+# from binding — so the last two starts are written into the home, where the Agent serves
+# them through its file API once it is up.
+AF_START_LOG_DIR="$HOME/.local/share/agent-fleet"
+if mkdir -p "$AF_START_LOG_DIR" 2>/dev/null && [ -w "$AF_START_LOG_DIR" ]; then
+  [ -s "$AF_START_LOG_DIR/start.log" ] && mv -f "$AF_START_LOG_DIR/start.log" "$AF_START_LOG_DIR/start.prev.log" 2>/dev/null || true
+  # Saved for restore just before `exec`: the tee must not stay in the Agent's stdout path,
+  # where a long session's output would grow the home without bound.
+  exec 9>&1 8>&2
+  exec > >(tee -a "$AF_START_LOG_DIR/start.log") 2>&1
+fi
 
 # --- Keep credentials on a separate durable volume (ADR 0045 decisions 3-6; ecs-ec2 only) --
 # AF_WS_KEEP points at a place that survives independently of home. In the EC2 pool model
@@ -424,6 +446,26 @@ bi_boot() {
   [ "$rem" -gt 0 ] || return 124
   timeout "$rem" "$@"
 }
+# The same cap for the network steps that come AFTER boot-install, and the reason they need
+# one: boot-install is not the only place this script waits on the internet. Toolchain
+# installs, `claude update` and af-arch-repair's reinstall pass all run before `exec`, and on
+# a node whose egress drops packets rather than refusing them each one retries on its own
+# clock — one shared deadline is what keeps the sum bounded, which is all the Agent's bind
+# actually needs. Measured 2026-12-08: unbounded, they held the bind for 20+ minutes while
+# Nomad reported the allocation `running` and the Console showed a dead relay.
+SN_BUDGET_SEC="${AF_START_NET_BUDGET_SEC:-180}"
+SN_DEADLINE=$(( $(date +%s) + SN_BUDGET_SEC ))
+sn_remaining() {
+  if [ "$SN_BUDGET_SEC" = 0 ]; then echo 86400; return 0; fi
+  echo $(( SN_DEADLINE - $(date +%s) ))
+}
+# sn_boot <command...>: run a pre-exec network step under the remaining budget; 124 = spent.
+sn_boot() {
+  local rem
+  rem=$(sn_remaining)
+  [ "$rem" -gt 0 ] || return 124
+  timeout "$rem" "$@"
+}
 # cli_usable <tool> — an installed copy that can run now: a regular executable file (symlinks
 # followed, so a dangling link or a directory does not count) that answers --version, asked the
 # way the install decision above asks (agy's env mask, cursor's bundle check). The status name
@@ -697,7 +739,7 @@ if [ "${CLAUDE_INSTALL:-1}" = "1" ]; then
           :
         elif [ "${CLAUDE_AUTO_UPDATE:-1}" = "1" ]; then
           echo "[entrypoint] updating Claude CLI (user install) ..."
-          claude update || echo "[entrypoint] WARN: claude update failed (continuing)"
+          sn_boot claude update || echo "[entrypoint] WARN: claude update failed or out of budget (continuing)"
         fi
         ;;
       *)
@@ -1044,7 +1086,8 @@ if [ -n "$JAVA_VER" ]; then
   JH=$(find_jh || true)
   if [ -z "$JH" ]; then
     echo "[entrypoint] JDK $JAVA_VER not present; installing into home volume ..."
-    /usr/local/bin/workspace-agent install-jdk "$JAVA_VER" || echo "[entrypoint] WARN: install-jdk $JAVA_VER failed"
+    sn_boot /usr/local/bin/workspace-agent install-jdk "$JAVA_VER" \
+      || echo "[entrypoint] WARN: install-jdk $JAVA_VER failed or out of budget (retrying next start)"
     JH=$(find_jh || true)
   fi
   if [ -n "$JH" ]; then
@@ -1068,7 +1111,8 @@ if [ -n "$GO_VER" ] && [ "$GO_VER" != "system" ]; then
       GOROOT_SEL=/usr/local/go
     else
       echo "[entrypoint] go $GO_VER not present; installing into home volume ..."
-      workspace-agent install-go "$GO_VER" || echo "[entrypoint] WARN: install-go $GO_VER failed"
+      sn_boot workspace-agent install-go "$GO_VER" \
+        || echo "[entrypoint] WARN: install-go $GO_VER failed or out of budget (retrying next start)"
     fi
   fi
   if [ -x "$GOROOT_SEL/bin/go" ]; then
@@ -1086,8 +1130,8 @@ if [ -n "$NODE_VER" ] && [ "$NODE_VER" != "system" ]; then
   export NVM_DIR="$HOME/.nvm"
   if [ ! -s "$NVM_DIR/nvm.sh" ]; then
     echo "[entrypoint] installing nvm ..."
-    curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash >/dev/null 2>&1 \
-      || echo "[entrypoint] WARN: nvm install failed (continuing)"
+    sn_boot bash -c 'curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash' \
+      >/dev/null 2>&1 || echo "[entrypoint] WARN: nvm install failed or out of budget (continuing)"
   fi
   # Versions are installed by `workspace-agent install-node`, not nvm, for two reasons:
   # 1. the selection works even where nvm itself cannot be installed (no route to GitHub
@@ -1098,7 +1142,7 @@ if [ -n "$NODE_VER" ] && [ "$NODE_VER" != "system" ]; then
   # first on PATH.
   # Never go back to `ls | tail -1` here: lexical order picked v22.9.0 over newer releases;
   # install-node resolves numerically (the same rule as nodeBinFor in env_toolchains.go).
-  af_node_bin="$(workspace-agent install-node "$NODE_VER" 2>/dev/null || true)"
+  af_node_bin="$(sn_boot workspace-agent install-node "$NODE_VER" 2>/dev/null || true)"
   # Now that the newest patch is in place and before any session starts, drop the older
   # patches install-node left behind. It keeps the tree just returned (--keep) and every
   # pinned version (node_prune.go). Absolute path: a stale build in ~/.local/bin would not
@@ -1143,13 +1187,13 @@ af_repair_py=$([ "${af_py_changed:-0}" = 1 ] && echo 0 || echo 1)
 af_repair_mark=""
 read -r af_repair_mark 2>/dev/null < "$HOME/.local/share/agent-fleet/arch-repair-change" || true
 if [ -n "${AF_ARCH_REPAIR_FROM:-}" ]; then
-  AF_ARCH_REPAIR_AUTO=change AF_REPAIR_PY=$af_repair_py \
+  sn_boot env AF_ARCH_REPAIR_AUTO=change AF_REPAIR_PY=$af_repair_py \
     af-arch-repair "$AF_ARCH_REPAIR_FROM" "$af_arch_now" || true
 elif [ -n "$af_repair_mark" ]; then
-  AF_ARCH_REPAIR_AUTO=rerun AF_REPAIR_PY=$af_repair_py \
+  sn_boot env AF_ARCH_REPAIR_AUTO=rerun AF_REPAIR_PY=$af_repair_py \
     af-arch-repair "$af_repair_mark" "$af_arch_now" || true
 elif af-arch-repair --due; then
-  AF_ARCH_REPAIR_AUTO=retry AF_REPAIR_PY=$af_repair_py \
+  sn_boot env AF_ARCH_REPAIR_AUTO=retry AF_REPAIR_PY=$af_repair_py \
     af-arch-repair "?" "$af_arch_now" || true
 fi
 # Surface what could not be repaired (build outputs under ~/repos, self-built binaries)
@@ -1161,5 +1205,11 @@ fi
 # unchanged residue does not pile up and fixing it makes the notice go away
 # (arch_residue.go).
 workspace-agent notify-arch-residue "${AF_ARCH_REPAIR_FROM:-}" || true
+
+# Back to the real stdout/stderr: from here the Agent's own output belongs in `docker logs`
+# only (the tee above would otherwise copy every session's output into the home).
+if [ -n "${AF_START_LOG_DIR:-}" ] && { [ -e /dev/fd/9 ] || [ -e /proc/self/fd/9 ]; }; then
+  exec >&9 2>&8 9>&- 8>&-
+fi
 
 exec "$@"

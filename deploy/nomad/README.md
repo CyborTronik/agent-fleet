@@ -49,6 +49,22 @@ never place a workspace on), `AF_NOMAD_CPU_MHZ`, `AF_NOMAD_MEMORY_MB`, `AF_NOMAD
 Every refusal names the variable that caused it, so a boot failure is diagnosable from the
 log line alone.
 
+## When the workspace is running but the Agent never answers
+
+The entrypoint prepares the workspace before it starts the Agent, and every preparation step
+talks to the internet. On a node whose egress drops packets instead of refusing them those
+steps retry on their own clock and the Agent can stay silent for a very long time while Nomad
+still reports the allocation `running`. Two wall-clock budgets keep the bind independent of
+that network: `AF_BOOT_INSTALL_BUDGET_SEC` (default 240) for the agent CLIs, and
+`AF_START_NET_BUDGET_SEC` (default 180) for the toolchain installs, `claude update` and the
+arch-repair reinstall; `0` lifts either. A step that runs out of budget logs a WARN and is
+retried on the next start, so nothing is lost but time.
+
+Each start writes its own output to `~/.local/share/agent-fleet/start.log`, with the previous
+start kept as `start.prev.log`; once the Agent answers, read those files from the Console's
+file view instead of reaching for `docker logs` on the node. Set both budgets to `0` only on a
+cluster whose egress you control.
+
 ## Which network a workspace gets
 
 `AF_NOMAD_NETWORK` decides how the Control Plane reaches the Agent, and the cluster decides

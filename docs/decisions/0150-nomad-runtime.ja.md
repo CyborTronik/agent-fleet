@@ -207,6 +207,20 @@ Control Plane がダイヤルする。そのポートレンジをファイアウ
 1 ノードではワークスペースポートレンジへの SYN がタイムアウトし、他の全ノードは約 6 ms で
 RST を返した——エージェントは Up で、ダイヤル不能だった。
 
+### 11. 無言のワークスペースは bind する：exec 前の通信ステップはすべて予算付き
+
+イメージの entrypoint は、エージェント CLI・ツールチェーン・arch repair を整えてから Agent を
+`exec` する。そのどれもがインターネットに接続する。SYN を拒否ではなくドロップするノードでは
+各ステップが自前の時計で再試行するので、合計は無制限になる：2026-12-08 の実測では、アロケーションは
+20 分以上 `running` でありながら `:20000` を bind せず、Control Plane は死んだリレーを報告し、
+Nomad はワークスペースを健全と見なしていた。壁時計の予算 2 本で閉じる（どちらも `0` で解除）：
+`AF_BOOT_INSTALL_BUDGET_SEC`（既定 240）は CLI の boot-install、`AF_START_NET_BUDGET_SEC`
+（既定 180）はツールチェーンのインストール、`claude update`、arch repair の再インストールが共有する。
+予算超過のステップは WARN を書いて不在を残すので、次の起動が再試行する。Agent はそのまま bind する。
+起動の出力は `~/.local/share/agent-fleet/start.log`（直前の 1 回分を隣に）としても残す。この配備の
+運用者から client ノードの `docker logs` はちょうど届かないからだ。exec 前の通信呼び出しが予算無しで
+増えると `make workspace-tests` が落ちる。
+
 ## 結果
 
 - Docker に対応した client を持つ Nomad クラスターは、Consul も CNI プラグインも無くても Agent Fleet

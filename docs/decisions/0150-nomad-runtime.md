@@ -218,6 +218,22 @@ dropped the `in`/`not_in` operands, so a set is spelled as one `!=` per member (
 on one node of a five-node cluster, SYNs to the workspace port range timed out while every other
 node answered with RST in about 6 ms — the agent was up and undialable.
 
+### 11. A silent workspace binds: every pre-exec network step is budgeted
+
+The image's entrypoint prepares the workspace — agent CLIs, toolchains, arch repair — before
+it `exec`s the Agent, and every one of those steps talks to the internet. On a node whose
+egress drops SYNs instead of refusing them, each step retries on its own clock, so the sum is
+unbounded even when each step looks reasonable: measured 2026-12-08, an allocation stayed
+`running` for 20+ minutes without ever binding `:20000`, and the Control Plane reported a dead
+relay while Nomad considered the workspace healthy. Two wall-clock budgets close it, both
+liftable with `0`: `AF_BOOT_INSTALL_BUDGET_SEC` (default 240) for the CLI boot-install, and
+`AF_START_NET_BUDGET_SEC` (default 180) shared by the toolchain installs, `claude update` and
+the arch-repair reinstall pass. An over-budget step logs a WARN and leaves its absence behind,
+so the next start retries it; the Agent binds regardless. The start's output is also kept as
+`~/.local/share/agent-fleet/start.log` (one previous start beside it) because `docker logs` on
+a client node is exactly what this deployment's operator cannot reach. `make workspace-tests`
+fails if a new pre-exec network call arrives without a cap.
+
 ## Consequences
 
 - A Nomad cluster with a Docker-capable client runs Agent Fleet workspaces with no Consul
