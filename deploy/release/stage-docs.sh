@@ -158,6 +158,7 @@ while IFS= read -r -d "" f; do
     -e "s#](${repo}deploy/aws/ecs/README\\.md#](${up}operate/runbooks/aws-ecs.md#g" \
     -e "s#](${repo}deploy/aws/ec2-single/README\\.md#](${up}operate/runbooks/aws-ec2-single.md#g" \
     -e "s#](${repo}deploy/kubernetes/README\\.md#](${up}operate/runbooks/kubernetes.md#g" \
+    -e "s#](${repo}deploy/nomad/README\\.md#](${up}operate/runbooks/nomad.md#g" \
     -e "s#](${repo}deploy/release/notes/#](${up}ref/releases/#g" \
     "$f"
 done < <(find "$DEST" -path "$DEST/operate/runbooks" -prune -o -name "*.md" -print0)

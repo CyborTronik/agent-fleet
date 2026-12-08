@@ -75,6 +75,33 @@ printf '\n[gone](../../guide/operate/nope.md)\n' >> "$R3/deploy/compose/README.m
 if bash "$R3/deploy/release/stage-docs.sh" "$T/out3" > "$T/log3" 2>&1; then fail "a dead prose link did not fail the staging"; fi
 grep -qF "operate/runbooks/compose.md links to '../nope.md'" "$T/log3" || { cat "$T/log3"; fail "the failure does not name the link"; }
 echo "ok: dead prose link fails"
+
+# A guide page linking to a runbook. The rewrite table in step 3 is a second list that
+# has to grow with RUNBOOKS, and nothing else checks that it did: a runbook added to the
+# array without its sed line stages fine, keeps the guide page's link into deploy/ as
+# written, and fails the image build on the leftover check — which is the image build,
+# minutes away from the edit that caused it. Deriving the list from the script turns that
+# into a failure here, at the edit.
+R4="$T/repo4"; make_repo "$R4"
+mapfile -t RB_PAIRS < <(sed -n 's/^  "\([^:"]*\):\([^"]*\)"$/\1 \2/p' "$R4/deploy/release/stage-docs.sh")
+[ "${#RB_PAIRS[@]}" -gt 0 ] || fail "no RUNBOOKS entries parsed out of stage-docs.sh"
+{
+  echo '# Deploy targets'
+  echo
+  for pair in "${RB_PAIRS[@]}"; do
+    set -- $pair
+    echo "[rb-$1](../../../$2)"
+  done
+} > "$R4/guide/operate/compose/targets.md"
+bash "$R4/deploy/release/stage-docs.sh" "$T/out4" > "$T/log4b" 2>&1 \
+  || { cat "$T/log4b"; fail "a guide page linking to every runbook failed the staging"; }
+G="$T/out4/operate/compose/targets.md"
+for pair in "${RB_PAIRS[@]}"; do
+  set -- $pair
+  grep -qF "[rb-$1](../../operate/runbooks/$1.md)" "$G" \
+    || { cat "$G"; fail "the guide page's link to runbook $1 was not rewritten"; }
+done
+echo "ok: every RUNBOOKS entry rewrites a guide page's link to it"
 # md-links.awk itself: a code span that runs across lines keeps the link inside it,
 # while an unmatched backtick does not reach past a blank line.
 AWKF="$(dirname "$SRC")/md-links.awk"
