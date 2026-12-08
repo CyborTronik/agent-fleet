@@ -709,7 +709,12 @@ if [ "${CLAUDE_INSTALL:-1}" = "1" ]; then
     echo "[entrypoint] WARN: not installing the Claude CLI: home is nearly full (retrying next start)"
   else
     echo "[entrypoint] installing latest Claude CLI ..."
-    curl -fsSL https://claude.ai/install.sh | bash || echo "[entrypoint] WARN: claude install failed (continuing)"
+    # Under the same budget as the boot-install steps: this runs precisely when boot-install
+    # was cut short (no claude in home yet), and claude.ai can stall the same way the npm
+    # registry does — an unbounded pipe here keeps the Agent from binding exactly when the
+    # budget already spent its wait (measured 2026-12-08 on a node whose egress stalls).
+    bi_boot bash -c 'curl -fsSL https://claude.ai/install.sh | bash' \
+      || echo "[entrypoint] WARN: claude install failed (continuing)"
   fi
   if command -v claude >/dev/null 2>&1; then
     echo "[entrypoint] claude $(claude --version 2>/dev/null || echo '?')"
