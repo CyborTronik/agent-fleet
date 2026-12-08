@@ -1192,6 +1192,13 @@ export const tools: Record<keyof typeof jaTools, string> = {
   "git.ws_required_title": "External Git connections run inside the workspace",
   "git.ws_required_hint": "External providers authenticate through the agent inside the container, so the workspace has to be running.",
   "git.cat_hosting": "Git hosting",
+  "git.cat_selfhosted": "Self-hosted Git hosts",
+  "git.selfhosted_hint":
+    "Tokens are stored in this workspace's encrypted credential store and used by git for clone, fetch and push to this host.",
+  "git.host_user_ph": "Account username",
+  "git.host_token_ph": "Access token",
+  "git.host_connected": "Connected to {host}",
+  "git.host_connect_failed": "Could not connect to the Git host",
   "git.cat_internal": "Internal repositories (within the fleet)",
   "git.internal_name": "Internal Git",
   "git.count": "{count}",

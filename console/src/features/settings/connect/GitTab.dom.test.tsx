@@ -44,14 +44,26 @@ async function render(): Promise<void> {
 
 let connected = false;
 
-function serve(github: Record<string, unknown>) {
+function serve(github: Record<string, unknown>, extra?: Record<string, unknown>) {
   connected = false;
   apiMock.mockImplementation((p: string) => {
     if (p === "api/git-oauth") return Promise.resolve({ github, bitbucket: { configured: false } });
     if (p === "api/connections/git/github/oauth/start")
       return Promise.resolve({ flow_id: "f", user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", interval: 1, expires_in: 60 });
-    return Promise.resolve({ github: connected ? { connected: true, username: "octo" } : { connected: false }, bitbucket: { connected: false } });
+    return Promise.resolve({
+      github: connected ? { connected: true, username: "octo" } : { connected: false },
+      bitbucket: { connected: false },
+      ...(extra ?? {}),
+    });
   });
+}
+
+/** React controlled inputs: the value setter plus an input event, the way the user's typing
+ *  arrives (userEvent is not a dependency of this suite). */
+function type(el: HTMLInputElement, v: string): void {
+  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  set.call(el, v);
+  el.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
 beforeEach(() => {
@@ -185,5 +197,45 @@ describe("GitTab GitHub App", () => {
     await render();
     expect(host.textContent).toContain("octo");
     expect(host.textContent).not.toContain(t("git.github_reconnect_needed"));
+  });
+
+  it("draws a row per self-hosted Git host the connections answer names", async () => {
+    serve({}, {
+      git_hosts: {
+        "git.example": { connected: false },
+        "gitea.internal:9443": { connected: true, username: "me" },
+      },
+    });
+    await render();
+    const card = host.querySelector('[data-settings-target="githost-git.example"]');
+    const other = host.querySelector('[data-settings-target="githost-gitea.internal:9443"]');
+    expect(card).not.toBeNull();
+    expect(other).not.toBeNull();
+    expect(host.textContent).toContain(t("git.cat_selfhosted"));
+    // The connected one says so; the disconnected one offers the credential form.
+    expect(other!.textContent).toContain(t("conn.connected"));
+    expect(card!.querySelectorAll("input")).toHaveLength(2);
+
+    apiJSONMock.mockImplementation((p: string) => {
+      if (p === "api/connections/git/git.example")
+        return Promise.resolve({ connected: true, host: "git.example", username: "me" });
+      return Promise.resolve({});
+    });
+    const [user, token] = card!.querySelectorAll("input");
+    const connect = [...card!.querySelectorAll("button")].find((b) =>
+      (b.textContent || "").includes(t("git.connect_token")),
+    )!;
+    await act(async () => {
+      type(user, "me");
+      type(token, "tok");
+    });
+    await act(async () => connect.click());
+    expect(apiJSONMock).toHaveBeenCalledWith("api/connections/git/git.example", "PUT", { username: "me", token: "tok" });
+  });
+
+  it("draws no self-hosted section when the deployment operates none", async () => {
+    serve({});
+    await render();
+    expect(host.textContent).not.toContain(t("git.cat_selfhosted"));
   });
 });

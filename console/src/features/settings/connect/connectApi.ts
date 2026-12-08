@@ -106,6 +106,14 @@ export const disconnectGithub = (): Promise<Response> => raw("api/connections/gi
 export const disconnectBitbucket = (): Promise<Response> =>
   raw("api/connections/git/bitbucket.org", { method: "DELETE" });
 
+/** A self-hosted Git host (the agent's AF_GIT_EXTRA_HOSTS): the username is the member's account
+ *  name on that server — there is no conventional default like GitHub's x-access-token. The
+ *  credential lands in the workspace's encrypted store like every other provider's. */
+export const connectGitHostToken = (host: string, username: string, token: string): Promise<Reply<GitConnectReply>> =>
+  apiJSON(`api/connections/git/${encodeURIComponent(host)}`, "PUT", { username, token });
+export const disconnectGitHost = (host: string): Promise<Response> =>
+  raw(`api/connections/git/${encodeURIComponent(host)}`, { method: "DELETE" });
+
 // --- Commit identity ----------------------------------------------------------------------
 
 /** The answer of the global identity endpoints (workspace/agent/internal/gitx/git_identity.go). */

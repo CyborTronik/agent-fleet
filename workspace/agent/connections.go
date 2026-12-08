@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -53,6 +54,43 @@ var gitHosts = map[string]string{
 	"bitbucket.org": "",
 }
 
+// gitExtraHostsEnv names the self-hosted Git hosts a deployment operates (its own Gitea and
+// friends), comma-separated. The map above is a product decision; an operator's own Git server
+// is a deployment decision, so it arrives by env rather than by a release. Entries are matched
+// verbatim against the credential helper's `host=` value, so a port belongs in the entry when
+// the remote URL carries one.
+const gitExtraHostsEnv = "AF_GIT_EXTRA_HOSTS"
+
+// gitExtraHosts is the configured extra hosts: built-ins excluded, duplicates and blanks dropped,
+// order kept. Read per call, never cached: t.Setenv is how the tests move it.
+func gitExtraHosts() []string {
+	var out []string
+	for _, h := range strings.Split(os.Getenv(gitExtraHostsEnv), ",") {
+		h = strings.TrimSpace(h)
+		if h == "" || slices.Contains(out, h) {
+			continue
+		}
+		if _, ok := gitHosts[h]; ok {
+			continue
+		}
+		out = append(out, h)
+	}
+	return out
+}
+
+// gitHostDefault reports whether host is a supported Git host, plus the username to fall back to
+// when the caller supplies none. Extra hosts have no default: a self-hosted Gitea accepts any
+// account name, and guessing one would store a credential that may not name the member's account.
+func gitHostDefault(host string) (string, bool) {
+	if u, ok := gitHosts[host]; ok {
+		return u, true
+	}
+	if slices.Contains(gitExtraHosts(), host) {
+		return "", true
+	}
+	return "", false
+}
+
 // handleConnectionsGet reports connection status per provider, never secrets.
 func handleConnectionsGet(w http.ResponseWriter, r *http.Request) {
 	s, err := secrets.Load()
@@ -75,6 +113,17 @@ func handleConnectionsGet(w http.ResponseWriter, r *http.Request) {
 		"discord":    discordStatus(s),
 		"slack":      slackStatus(s),
 		"svn":        svnx.ConnStatus(s), // saved SVN servers (urlPrefix + username; docs/log/41)
+	}
+	// The self-hosted Git hosts the deployment operates (AF_GIT_EXTRA_HOSTS), with each one's
+	// connection status beside it: the Console draws a card per host so a member can store the
+	// credential for their own Git server, and the allowlist rides in the answer so the card
+	// never has to guess the env. Absent entirely when the deployment operates none.
+	if extras := gitExtraHosts(); len(extras) > 0 {
+		gm := make(map[string]any, len(extras))
+		for _, h := range extras {
+			gm[h] = gitConnStatus(s, h)
+		}
+		out["git_hosts"] = gm
 	}
 	// One entry per agent kind, under its kind name (agents.ConnectionStatuser). copilot rides on
 	// the GitHub connection (docs/log/36 contract): no flow of its own.
@@ -1142,7 +1191,7 @@ type gitConnReq struct {
 // email).
 func handlePutGitConn(w http.ResponseWriter, r *http.Request) {
 	host := r.PathValue("host")
-	defUser, ok := gitHosts[host]
+	defUser, ok := gitHostDefault(host)
 	if !ok {
 		httpx.WriteErr(w, http.StatusBadRequest, "bad_host", "unsupported host: "+host)
 		return
@@ -1161,7 +1210,11 @@ func handlePutGitConn(w http.ResponseWriter, r *http.Request) {
 		user = defUser
 	}
 	if user == "" {
-		httpx.WriteErr(w, http.StatusBadRequest, "bad_username", "username (Atlassian email) is required for "+host)
+		if host == "bitbucket.org" {
+			httpx.WriteErr(w, http.StatusBadRequest, "bad_username", "username (Atlassian email) is required for "+host)
+		} else {
+			httpx.WriteErr(w, http.StatusBadRequest, "bad_username", "username is required for "+host)
+		}
 		return
 	}
 
@@ -1218,7 +1271,7 @@ func handlePutGitConn(w http.ResponseWriter, r *http.Request) {
 
 func handleDeleteGitConn(w http.ResponseWriter, r *http.Request) {
 	host := r.PathValue("host")
-	if _, ok := gitHosts[host]; !ok {
+	if _, ok := gitHostDefault(host); !ok {
 		httpx.WriteErr(w, http.StatusBadRequest, "bad_host", "unsupported host: "+host)
 		return
 	}

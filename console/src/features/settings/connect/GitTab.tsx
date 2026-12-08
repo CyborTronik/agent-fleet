@@ -14,7 +14,9 @@ import {
   connectBitbucketToken,
   connectGithubToken,
   deleteSvnServer,
+  connectGitHostToken,
   disconnectBitbucket,
+  disconnectGitHost,
   disconnectGithub,
   getConnections,
   getGitOAuthAvailability,
@@ -107,6 +109,7 @@ export function GitTab() {
             installURL={oauth?.github?.app_type === "github_app" ? oauth.github.install_url || "" : undefined}
           />
           <BitbucketRow st={conns.bitbucket} reload={reload} oauthAvailable={oauth?.bitbucket?.configured !== false} />
+          <GitHostsRows conns={conns} reload={reload} />
           <div className="ds-title">{tr("git.cat_svn")}</div>
           <SvnCard servers={svnServers(conns)} reload={reload} />
           <GlobalIdentity />
@@ -217,6 +220,91 @@ function SvnCard({ servers, reload }: { servers: SvnServer[]; reload: () => void
           {tr("git.svn_trust")}
         </label>
         <Hint>{tr("git.svn_hint")}</Hint>
+      </div>
+    </ProviderCard>
+  );
+}
+
+/** The deployment's self-hosted Git hosts (the agent's AF_GIT_EXTRA_HOSTS), as entries of
+ *  GET /connections' `git_hosts` map. The allowlist rides in the answer, so a card never has to
+ *  guess an env var; no entries, no section. The host name is the credential helper's `host=`
+ *  key, so the card shows it verbatim rather than inventing a label. */
+function GitHostsRows({ conns, reload }: { conns: unknown; reload: () => void }) {
+  const tr = useT();
+  const hosts = (conns as { git_hosts?: Record<string, GitHostConn | undefined> } | null)?.git_hosts;
+  const names = Object.keys(hosts ?? {}).sort();
+  if (names.length === 0) return null;
+  return (
+    <>
+      <div className="ds-title">{tr("git.cat_selfhosted")}</div>
+      {names.map((h) => (
+        <GitHostRow key={h} host={h} st={hosts![h]} reload={reload} />
+      ))}
+    </>
+  );
+}
+
+function GitHostRow({ host, st, reload }: { host: string; st: GitHostConn | undefined; reload: () => void }) {
+  const tr = useT();
+  const toast = useToast();
+  const [user, setUser] = useState("");
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const connected = st?.connected === true;
+  const save = async () => {
+    setBusy(true);
+    try {
+      const d = await connectGitHostToken(host, user.trim(), token);
+      if (isOk(d)) {
+        if (d.connected === true) toast(tr("git.host_connected", { host }), { kind: "success" });
+        else toast(tr("git.host_connect_failed"), { kind: "error" });
+      } else {
+        toast(d.error.message || tr("git.host_connect_failed"), { kind: "error" });
+      }
+      setUser("");
+      setToken("");
+      reload();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const forget = async () => {
+    await disconnectGitHost(host);
+    reload();
+  };
+  return (
+    <ProviderCard
+      id={`githost-${host}`}
+      name={host}
+      status={
+        <StatusPill on={connected}>
+          {connected ? tr("conn.connected") : tr("conn.disconnected")}
+        </StatusPill>
+      }
+    >
+      <div className="p-body">
+        <div className="gi-row">
+          <input
+            autoComplete="username"
+            className="cinput"
+            placeholder={tr("git.host_user_ph")}
+            value={user}
+            onChange={(e) => setUser(e.target.value)}
+          />
+          <input
+            className="cinput"
+            type="password"
+            placeholder={tr("git.host_token_ph")}
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+            {...NO_AUTOFILL}
+          />
+          <button disabled={busy || !user.trim() || !token.trim()} onClick={() => void save()}>
+            {tr("git.connect_token")}
+          </button>
+          {connected && <DisconnectButton onClick={() => void forget()} />}
+        </div>
+        <Hint>{tr("git.selfhosted_hint")}</Hint>
       </div>
     </ProviderCard>
   );

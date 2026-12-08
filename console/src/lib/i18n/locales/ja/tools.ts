@@ -1193,6 +1193,13 @@ export const tools = {
   "git.ws_required_title": "外部 Git 接続はワークスペース内で実行されます",
   "git.ws_required_hint": "外部プロバイダの認証はコンテナ内の Agent を経由するため、ワークスペースの起動が必要です。",
   "git.cat_hosting": "Git ホスティング",
+  "git.cat_selfhosted": "セルフホスト Git ホスト",
+  "git.selfhosted_hint":
+    "トークンはこのワークスペースの暗号化済みクレデンシャルストアに保存され、このホストへの clone / fetch / push で git が使用します。",
+  "git.host_user_ph": "アカウントのユーザー名",
+  "git.host_token_ph": "アクセストークン",
+  "git.host_connected": "{host} に接続しました",
+  "git.host_connect_failed": "Git ホストに接続できませんでした",
   "git.cat_internal": "内部リポジトリ（フリート内）",
   "git.internal_name": "内部 Git",
   "git.count": "{count} 個",
