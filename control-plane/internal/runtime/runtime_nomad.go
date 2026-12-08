@@ -976,13 +976,14 @@ func (n *nomadRuntime) buildJob(image string, port int, gen int64) *nomadJob {
 		Meta:        meta,
 		TaskGroups:  []*nomadTaskGroup{group},
 	}
-	if len(n.cfg.nodeExclude) > 0 {
-		// One constraint for the whole list: `not_in` takes the set, and a constraint
-		// per name would be N filters for the scheduler to walk on every placement.
+	for _, name := range n.cfg.nodeExclude {
+		// One constraint per name: Nomad 2.x dropped the `in`/`not_in` operands, so a
+		// set has to be spelled as one `!=` per member (measured against 2.1.1's own
+		// validation: "Unknown constraint type \"not_in\"").
 		job.Constraints = append(job.Constraints, &nomadConstraint{
-			LTarget: "node.name",
-			Operand: "not_in",
-			RTarget: strings.Join(n.cfg.nodeExclude, ","),
+			LTarget: "${node.unique.name}",
+			Operand: "!=",
+			RTarget: name,
 		})
 	}
 	return job

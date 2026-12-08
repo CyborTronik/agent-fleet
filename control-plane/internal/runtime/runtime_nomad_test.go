@@ -448,15 +448,19 @@ func TestNomadJobNodeExclude(t *testing.T) {
 	f.cfg.layoutDriver = "raw_exec"
 	r := f.runtimeFor(testWorkspace())
 	job := r.buildJob("registry.example.com/af/workspace:test@sha256:"+strings.Repeat("a", 64), 21003, 4)
-	if len(job.Constraints) != 1 {
-		t.Fatalf("job has %d constraints, want 1", len(job.Constraints))
+	// Nomad 2.x has no `not_in` operand, so a set is one `!=` per member (measured
+	// against 2.1.1: "Unknown constraint type \"not_in\"").
+	if len(job.Constraints) != 2 {
+		t.Fatalf("job has %d constraints, want one per excluded name", len(job.Constraints))
 	}
-	c := job.Constraints[0]
-	if c.LTarget != "node.name" || c.Operand != "not_in" {
-		t.Errorf("constraint = %+v, want node.name not_in", c)
-	}
-	if c.RTarget != "agentic.3fun.space,turbo-gpu" {
-		t.Errorf("RTarget = %q, want the comma-joined names", c.RTarget)
+	want := []string{"agentic.3fun.space", "turbo-gpu"}
+	for i, c := range job.Constraints {
+		if c.LTarget != "${node.unique.name}" || c.Operand != "!=" {
+			t.Errorf("constraint %d = %+v, want ${node.unique.name} !=", i, c)
+		}
+		if c.RTarget != want[i] {
+			t.Errorf("constraint %d RTarget = %q, want %q", i, c.RTarget, want[i])
+		}
 	}
 
 	f.cfg.nodeExclude = nil

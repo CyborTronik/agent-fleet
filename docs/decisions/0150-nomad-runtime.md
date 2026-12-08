@@ -212,9 +212,11 @@ A placement runs an agent the Control Plane dials at the address the node advert
 port the job records. A node whose firewall drops that port range produces a workspace that is
 running and unreachable, which reads as a dead workspace rather than as a placement the
 deployment never wanted. `AF_NOMAD_NODE_EXCLUDE` is a comma-separated list of node names that
-becomes one `node.name not_in` constraint on every workspace job. Measured 2026-12-08: on one
-node of a five-node cluster, SYNs to the workspace port range timed out while every other node
-answered with RST in about 6 ms — the agent was up and undialable.
+becomes one `${node.unique.name} !=` constraint per name on every workspace job: Nomad 2.x
+dropped the `in`/`not_in` operands, so a set is spelled as one `!=` per member (measured against
+2.1.1's own validation, which answers "Unknown constraint type \"not_in\""). Measured 2026-12-08:
+on one node of a five-node cluster, SYNs to the workspace port range timed out while every other
+node answered with RST in about 6 ms — the agent was up and undialable.
 
 ## Consequences
 
