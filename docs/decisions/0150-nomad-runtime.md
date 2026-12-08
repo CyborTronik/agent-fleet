@@ -229,7 +229,17 @@ relay while Nomad considered the workspace healthy. Two wall-clock budgets close
 liftable with `0`: `AF_BOOT_INSTALL_BUDGET_SEC` (default 240) for the CLI boot-install, and
 `AF_START_NET_BUDGET_SEC` (default 180) shared by the toolchain installs, `claude update` and
 the arch-repair reinstall pass. An over-budget step logs a WARN and leaves its absence behind,
-so the next start retries it; the Agent binds regardless. The start's output is also kept as
+so the next start retries it; the Agent binds regardless.
+
+Per-step budgets alone are not a guarantee, and the same measurement showed why: the workspace
+stayed silent across four images while the same image bound in under 90 s locally, so the
+blocking step was something no budget had been written for. Preparation therefore runs as a
+*child* under `AF_START_PREP_BUDGET_SEC` (default 300, `0` lifts) and hands its environment —
+`PATH`, `JAVA_HOME`, `GOROOT`, `TZ` — back through `start-env.sh`, which the parent sources
+before it `exec`s the Agent. A step that blocks forever then costs one environment on one
+start, never the workspace: the deadline is enforced from outside the shell that is blocked
+inside it. This is the rule that matters in review — nothing in the preparation may be needed
+for the Agent to answer `/healthz`. The start's output is also kept as
 `~/.local/share/agent-fleet/start.log` (one previous start beside it) because `docker logs` on
 a client node is exactly what this deployment's operator cannot reach. `make workspace-tests`
 fails if a new pre-exec network call arrives without a cap.

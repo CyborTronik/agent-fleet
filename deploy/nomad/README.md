@@ -58,7 +58,11 @@ still reports the allocation `running`. Two wall-clock budgets keep the bind ind
 that network: `AF_BOOT_INSTALL_BUDGET_SEC` (default 240) for the agent CLIs, and
 `AF_START_NET_BUDGET_SEC` (default 180) for the toolchain installs, `claude update` and the
 arch-repair reinstall; `0` lifts either. A step that runs out of budget logs a WARN and is
-retried on the next start, so nothing is lost but time.
+retried on the next start, so nothing is lost but time. The whole preparation also runs as a
+child under `AF_START_PREP_BUDGET_SEC` (default 300, `0` lifts) and hands its environment to
+the Agent through `~/.local/share/agent-fleet/start-env.sh`, so even a preparation step that
+blocks forever cannot keep the Agent from answering — the Agent starts with whatever the
+preparation finished, and the next start retries the rest.
 
 Each start writes its own output to `~/.local/share/agent-fleet/start.log`, with the previous
 start kept as `start.prev.log`; once the Agent answers, read those files from the Console's

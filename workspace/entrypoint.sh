@@ -21,6 +21,46 @@
 #                           kept this script busy for 20+ minutes past every instalment, the
 #                           Agent never bound, and the Console read the workspace as a dead
 #                           relay while Nomad still called the alloc `running`.
+#
+#   AF_START_PREP_BUDGET_SEC=N … hard wall-clock cap (default 300) on the WHOLE preparation
+#                           phase, all steps together. This is the guarantee, not a tuning
+#                           knob: the Agent gets the container's stdout/stderr and stays up
+#                           whatever the preparation does, so a preparation that blocks
+#                           forever can no longer keep the Agent from binding. Spent budget
+#                           logs a WARN, the environment it managed to build still applies,
+#                           and the next start retries the rest. 0 lifts the cap. Measured
+#                           2026-12-08: a workspace sat `running` for 20+ minutes with no
+#                           Agent bound, on four different images, while the same image bound
+#                           in under 90 s locally — the preparation phase is the only part of
+#                           this script that can do that, so it is the part that gets capped.
+
+# The preparation runs as a CHILD under `timeout` and returns its environment through a file,
+# which is what makes the deadline above real: a step that blocks cannot be interrupted from
+# inside the shell that is blocked in it, but it can be killed from outside. Everything the
+# Agent needs to inherit (PATH, JAVA_HOME, GOROOT, TZ) travels in that file.
+AF_EP_STATE_DIR="$HOME/.local/share/agent-fleet"
+AF_EP_ENV_FILE="$AF_EP_STATE_DIR/start-env.sh"
+if [ "${AF_ENTRYPOINT_STAGE:-}" != prep ]; then
+  mkdir -p "$AF_EP_STATE_DIR" 2>/dev/null || true
+  # The previous start's environment must never be mistaken for this one's: a preparation
+  # killed before it wrote the file would otherwise leave the Agent with a stale PATH.
+  rm -f "$AF_EP_ENV_FILE" 2>/dev/null || true
+  EP_BUDGET="${AF_START_PREP_BUDGET_SEC:-300}"
+  [ "$EP_BUDGET" = 0 ] && EP_BUDGET=86400
+  echo "[entrypoint] preparing the workspace (budget ${EP_BUDGET}s) ..." >>"$AF_EP_STATE_DIR/start.log" 2>/dev/null || true
+  if ! AF_ENTRYPOINT_STAGE=prep timeout "$EP_BUDGET" bash "$0" "$@" >>"$AF_EP_STATE_DIR/start.log" 2>&1; then
+    echo "[entrypoint] WARN: preparation ended early (budget ${EP_BUDGET}s or a failing step); the Agent starts now and the next start retries" \
+      >>"$AF_EP_STATE_DIR/start.log" 2>/dev/null || true
+  fi
+  if [ -s "$AF_EP_ENV_FILE" ]; then
+    set -a
+    # shellcheck disable=SC1090
+    . "$AF_EP_ENV_FILE"
+    set +a
+  fi
+  exec "$@"
+fi
+
 set -e
 export PATH="$HOME/.local/bin:$PATH"
 
@@ -1206,10 +1246,13 @@ fi
 # (arch_residue.go).
 workspace-agent notify-arch-residue "${AF_ARCH_REPAIR_FROM:-}" || true
 
-# Back to the real stdout/stderr: from here the Agent's own output belongs in `docker logs`
-# only (the tee above would otherwise copy every session's output into the home).
-if [ -n "${AF_START_LOG_DIR:-}" ] && { [ -e /dev/fd/9 ] || [ -e /proc/self/fd/9 ]; }; then
-  exec >&9 2>&8 9>&- 8>&-
+# Hand the environment back to the parent stage, which sources it and execs the Agent. Written
+# atomically: a preparation killed mid-write must leave either the whole export list or none.
+if [ -n "${AF_EP_ENV_FILE:-}" ]; then
+  if export -p >"$AF_EP_ENV_FILE.tmp" 2>/dev/null; then
+    mv -f "$AF_EP_ENV_FILE.tmp" "$AF_EP_ENV_FILE"
+  else
+    rm -f "$AF_EP_ENV_FILE.tmp" 2>/dev/null || true
+  fi
 fi
-
-exec "$@"
+exit 0

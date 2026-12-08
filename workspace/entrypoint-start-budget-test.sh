@@ -49,25 +49,41 @@ else
 $uncapped"
 fi
 
-# --- 2. the start log is persisted and the Agent gets the real stdout -------------------
+# --- 2. the start log is persisted ------------------------------------------------------
 grep -q 'AF_START_LOG_DIR=' "$sh" && grep -q 'start.prev.log' "$sh" \
   && ok "start log persisted in the home (start.log + start.prev.log)" \
   || bad "start log not persisted in the home"
 
-tail -20 "$sh" | grep -q 'exec >&9 2>&8' \
-  && ok "stdout/stderr restored before exec (the tee is not in the Agent's path)" \
-  || bad "stdout is not restored before exec: the tee would copy a whole session into the home"
+# --- 3. preparation cannot hold the bind -----------------------------------------------
+# The guarantee: preparation is a CHILD under `timeout`, its environment comes back through a
+# file, and the parent execs the Agent whatever happened. Without the child, a step that
+# blocks forever is uninterruptible from inside the shell that is blocked in it — which is
+# exactly the shape measured on 2026-12-08 (allocation `running`, no Agent bound).
+grep -q 'AF_ENTRYPOINT_STAGE' "$sh" \
+  && ok "preparation runs as its own stage (AF_ENTRYPOINT_STAGE)" \
+  || bad "no preparation stage: a blocking step can still hold the bind"
+grep -q 'timeout "$EP_BUDGET" bash "$0"' "$sh" \
+  && ok "the preparation stage runs under a wall-clock deadline" \
+  || bad "the preparation stage is not wrapped in timeout"
+grep -q 'AF_START_PREP_BUDGET_SEC' "$sh" \
+  && ok "AF_START_PREP_BUDGET_SEC bounds the whole preparation" \
+  || bad "AF_START_PREP_BUDGET_SEC missing"
+grep -q '\. "$AF_EP_ENV_FILE"' "$sh" \
+  && ok "the Agent inherits the preparation's environment (sourced from the env file)" \
+  || bad "the environment the preparation built is not handed to the Agent"
 
-# The restore must come before `exec "$@"`, or it restores nothing.
-restore=$(grep -n 'exec >&9 2>&8' "$sh" | head -1 | cut -d: -f1)
-last=$(grep -n '^exec "\$@"' "$sh" | tail -1 | cut -d: -f1)
-if [ -n "$restore" ] && [ -n "$last" ] && [ "$restore" -lt "$last" ]; then
-  ok "restore precedes exec"
+outer_exec=$(grep -n '^  exec "\$@"' "$sh" | head -1 | cut -d: -f1)
+prep_end=$(grep -n '^exit 0$' "$sh" | tail -1 | cut -d: -f1)
+if [ -n "$outer_exec" ] && [ -n "$prep_end" ] && [ "$outer_exec" -lt "$prep_end" ]; then
+  ok "the outer stage execs the Agent (and exits before the preparation body)"
 else
-  bad "restore ($restore) does not precede exec ($last)"
+  bad "outer exec ($outer_exec) does not precede the preparation body ($prep_end)"
 fi
+grep -q 'export -p >"$AF_EP_ENV_FILE.tmp"' "$sh" \
+  && ok "the environment file is written atomically (a kill cannot leave half of it)" \
+  || bad "the environment file is not written atomically"
 
-# --- 3. the budget helper behaves ------------------------------------------------------
+# --- 4. the budget helper behaves ------------------------------------------------------
 sn=$(mktemp)
 # Slice the helper block out (SN_BUDGET_SEC ... end of sn_boot) and drive it with a tiny budget.
 start=$(grep -n '^SN_BUDGET_SEC=' "$sh" | cut -d: -f1)
