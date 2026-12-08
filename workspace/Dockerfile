@@ -105,7 +105,13 @@ RUN set -eux; \
       -o /out/gitleaks .
 
 # --- runtime ---
-FROM node:22-trixie-slim
+FROM debian:trixie-slim
+# Node comes from the official pinned tarball instead of the node:22-trixie-slim base:
+# that base ships a 152MB openssl layer, and registries behind a per-request upload cap
+# (the Cloudflare-fronted Gitea on the Nomad cluster, measured: 50MB accepted, 150MB 413,
+# and its registry rejects chunked uploads) reject any blob over the cap, so every layer
+# of every image pushed there has to stay under ~95MB. The tarball layer is ~30MB.
+ARG NODE_VERSION=22.23.1
 # Links the GHCR package to this repository — see control-plane/Dockerfile for why.
 LABEL org.opencontainers.image.source="https://github.com/k-k1/agent-fleet" \
       org.opencontainers.image.description="Agent Fleet per-user workspace — isolated container running the agent CLIs" \
@@ -117,16 +123,45 @@ LABEL org.opencontainers.image.source="https://github.com/k-k1/agent-fleet" \
 # too, so it gets the same fixes. --error-on=any fails the build when an index (e.g.
 # trixie-security) cannot be fetched: plain `apt-get update` only warns and exits 0, and the
 # upgrade would then silently skip the fixes.
+# The apt work is one layer per group on purpose: a single RUN holding update+upgrade+
+# install produces one ~600MB blob, which a size-capped registry refuses wholesale. Split
+# groups keep every delta under the cap; the order still puts rarely-changing layers first.
+RUN apt-get update --error-on=any
+RUN apt-get install -y --no-install-recommends \
+      ca-certificates curl xz-utils \
+ && rm -rf /var/lib/apt/lists/*
+RUN set -eux; \
+    arch="$(dpkg --print-architecture)"; \
+    case "$arch" in amd64) narch=x64 ;; arm64) narch=arm64 ;; *) echo "unsupported arch: $arch" >&2; exit 1 ;; esac; \
+    curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${narch}.tar.xz" -o /tmp/node.tar.xz; \
+    tar -C /usr/local --strip-components=1 -xJf /tmp/node.tar.xz; \
+    rm /tmp/node.tar.xz; \
+    node --version && npm --version
+# The upgrade takes Debian security fixes for packages the base already ships, as in
+# control-plane/Dockerfile: the base lags trixie-security, so without it the vulnerable
+# package stays until the base tag is refreshed. --error-on=any above already failed the
+# build when an index cannot be fetched, so the upgrade cannot silently skip the fixes.
 RUN apt-get update --error-on=any \
  && apt-get upgrade -y --no-install-recommends \
+ && rm -rf /var/lib/apt/lists/*
+RUN apt-get update --error-on=any \
  && apt-get install -y --no-install-recommends \
-      git git-lfs git-delta subversion tmux vim openssh-client ca-certificates gnupg curl wget less procps htop strace tzdata \
+      git git-lfs git-delta subversion tmux vim openssh-client gnupg wget less procps htop strace tzdata \
+ && rm -rf /var/lib/apt/lists/*
+RUN apt-get update --error-on=any \
+ && apt-get install -y --no-install-recommends \
       ripgrep fd-find bat jq unzip zip \
-      build-essential pkg-config \
-      python3 python3-pip python3-venv python3-dev python-is-python3 \
-      libaio1t64 libnuma1 libncurses6 \
  && ln -sf "$(command -v fdfind)" /usr/local/bin/fd \
  && ln -sf "$(command -v batcat)" /usr/local/bin/bat \
+ && rm -rf /var/lib/apt/lists/*
+RUN apt-get update --error-on=any \
+ && apt-get install -y --no-install-recommends \
+      build-essential pkg-config \
+ && rm -rf /var/lib/apt/lists/*
+RUN apt-get update --error-on=any \
+ && apt-get install -y --no-install-recommends \
+      python3 python3-pip python3-venv python3-dev python-is-python3 \
+      libaio1t64 libnuma1 libncurses6 \
  && rm -rf /var/lib/apt/lists/* \
  && git lfs install --system --skip-repo
 # Beyond the original baseline this adds a C/C++ toolchain (build-essential +
@@ -203,6 +238,15 @@ RUN set -eux; \
 #   only the native lean rootfs sets 0.
 ARG BAKE_AGENT_CLIS=0
 ARG BAKE_OPTIONAL_TOOLS=1
+# Per-artifact gates, defaulting to the master knob so existing builds (GHCR images with
+# 1, the native lean rootfs with 0) keep their exact current content. A deployment behind
+# a size-capped registry turns the big ones off and keeps the small-but-wanted ones on:
+# chromium (91MB deb) and the MCP venvs (300MB+) fetch on demand, the Go toolchain (67MB)
+# and the AWS CLI (76MB) stay baked because they have no on-demand path and fit the cap.
+ARG BAKE_CHROMIUM=${BAKE_OPTIONAL_TOOLS}
+ARG BAKE_MCP_SERVERS=${BAKE_OPTIONAL_TOOLS}
+ARG BAKE_GO_TOOLCHAIN=${BAKE_OPTIONAL_TOOLS}
+ARG BAKE_AWSCLI=${BAKE_OPTIONAL_TOOLS}
 
 # mcp-grafana (official Grafana MCP server, Go single binary) baked for the ops
 # integrations (docs/log/25 — `workspace-agent mcp-run grafana` execs it with the
@@ -210,7 +254,7 @@ ARG BAKE_OPTIONAL_TOOLS=1
 # against self-hosted / Grafana Cloud / Amazon Managed Grafana. Bump
 # MCP_GRAFANA_VERSION to upgrade (ARG pin busts the cache; same idiom as GH_VERSION).
 ARG MCP_GRAFANA_VERSION=2.5.0
-RUN if [ "${BAKE_OPTIONAL_TOOLS}" = "1" ]; then set -eux; \
+RUN if [ "${BAKE_MCP_SERVERS}" = "1" ]; then set -eux; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in amd64) mgarch=x86_64 ;; arm64) mgarch=arm64 ;; *) echo "unsupported arch: $arch" >&2; exit 1 ;; esac; \
     curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors "https://github.com/grafana/mcp-grafana/releases/download/v${MCP_GRAFANA_VERSION}/mcp-grafana_Linux_${mgarch}.tar.gz" -o /tmp/mcp-grafana.tgz; \
@@ -233,7 +277,7 @@ RUN if [ "${BAKE_OPTIONAL_TOOLS}" = "1" ]; then set -eux; \
 # to the mcp 2.x API (measured on bump: 0.3.2 resolves to system python 3.13 + mcp 2.3.0 and
 # the import below passes). Verify a pin by what it resolves to, not just its version.
 ARG CLOUDWATCH_MCP_VERSION=0.3.2
-RUN if [ "${BAKE_OPTIONAL_TOOLS}" = "1" ]; then set -eux; \
+RUN if [ "${BAKE_MCP_SERVERS}" = "1" ]; then set -eux; \
     UV_TOOL_DIR=/usr/local/share/uv/tools UV_TOOL_BIN_DIR=/usr/local/bin \
     UV_PYTHON_DOWNLOADS=never UV_NO_CACHE=1 \
     uv tool install --python /usr/bin/python3 "awslabs.cloudwatch-mcp-server==${CLOUDWATCH_MCP_VERSION}"; \
@@ -252,7 +296,7 @@ RUN if [ "${BAKE_OPTIONAL_TOOLS}" = "1" ]; then set -eux; \
 # silently starts the new python, which cannot see the site-packages, and `test -x` still
 # passes (docs/decisions/0068 decision 4). The import name was checked on a real install.
 ARG AWS_MCP_PROXY_VERSION=2.0.0
-RUN if [ "${BAKE_OPTIONAL_TOOLS}" = "1" ]; then set -eux; \
+RUN if [ "${BAKE_MCP_SERVERS}" = "1" ]; then set -eux; \
     UV_TOOL_DIR=/usr/local/share/uv/tools UV_TOOL_BIN_DIR=/usr/local/bin \
     UV_PYTHON_DOWNLOADS=never UV_NO_CACHE=1 \
     uv tool install --python /usr/bin/python3 "mcp-proxy-for-aws==${AWS_MCP_PROXY_VERSION}"; \
@@ -290,7 +334,7 @@ ARG CHROMIUM_VERSION=156.0.8078.129-1~deb13u1
 # BAKE_OPTIONAL_TOOLS=1, so e2e stays green. Verify with a separate BAKE_OPTIONAL_TOOLS=0
 # build (docs/decisions/0068).
 RUN apt-get update \
- && if [ "${BAKE_OPTIONAL_TOOLS}" = "1" ]; then \
+ && if [ "${BAKE_CHROMIUM}" = "1" ]; then \
       apt-get install -y --no-install-recommends \
         "chromium=${CHROMIUM_VERSION}" \
         "chromium-common=${CHROMIUM_VERSION}" \
@@ -328,7 +372,7 @@ RUN apt-get update \
 # deploy/release/native/Dockerfile.afcp); bump all of them together to upgrade (image-vuln-scan follows
 # control-plane/go.mod by itself).
 ARG GO_VERSION
-RUN if [ "${BAKE_OPTIONAL_TOOLS}" = "1" ]; then set -eux; \
+RUN if [ "${BAKE_GO_TOOLCHAIN}" = "1" ]; then set -eux; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in amd64) goarch=amd64 ;; arm64) goarch=arm64 ;; *) echo "unsupported arch: $arch" >&2; exit 1 ;; esac; \
     curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors "https://go.dev/dl/go${GO_VERSION}.linux-${goarch}.tar.gz" -o /tmp/go.tgz; \
@@ -346,7 +390,7 @@ RUN if [ "${BAKE_OPTIONAL_TOOLS}" = "1" ]; then set -eux; \
 # below and rebuild.
 ARG AWSCLI_VERSION=2.43.3
 ARG SESSION_MANAGER_PLUGIN_VERSION=1.2.835.0
-RUN if [ "${BAKE_OPTIONAL_TOOLS}" = "1" ]; then set -eux; \
+RUN if [ "${BAKE_AWSCLI}" = "1" ]; then set -eux; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
       amd64) awsarch=x86_64; smparch=64bit ;; \
@@ -851,10 +895,11 @@ ENV LANG=C.UTF-8 LC_ALL=C.UTF-8
 # first runs tmux and starts the server.
 COPY tmux.conf /etc/tmux.conf
 
-# Rename node:22's default user node (uid/gid=1000) to dev, since "node" is easily confused
-# with Node.js. uid/gid stay 1000 (matching the host's uid 1000, so bind mounts pass through).
-# -m moves home from /home/node to /home/dev (at run time a bind mount covers home anyway).
-RUN usermod -l dev -d /home/dev -m node && groupmod -n dev node
+# The runtime user is dev at uid/gid 1000 (matching the host's uid 1000, so bind mounts
+# pass through). The node:22 base used to ship a `node` user that this renamed; on the
+# debian base the pair is created directly, same ids, home /home/dev (at run time a bind
+# mount covers home anyway).
+RUN groupadd -g 1000 dev && useradd -m -u 1000 -g 1000 -s /bin/bash dev
 
 # claude installs into ~/.local/bin; add it to the default PATH for docker exec and the like
 # (non-login shells, the Agent). Go prepends /usr/local/go/bin (go itself) and ~/go/bin
