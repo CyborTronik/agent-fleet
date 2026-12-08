@@ -133,6 +133,10 @@ type nomadConfig struct {
 	// layoutDriver creates and owns the bind-mount directories. It needs a client running
 	// as root to chown; "none" leaves the directories to the operator.
 	layoutDriver string
+	// network is "bridge" or "host": whether the workspace gets its own network
+	// namespace and a port mapped onto it, or binds the Control Plane's chosen port on
+	// the node. See AF_NOMAD_NETWORK.
+	network string
 	// homeUID is who the home and the state have to be writable by.
 	homeUID int
 
@@ -176,8 +180,8 @@ func newNomadFactory(mcfg Config) (RuntimeFactory, error) {
 	if err != nil {
 		return nil, err
 	}
-	log.Printf("runtime=nomad addr=%s namespace=%s image=%s driver=%s volumeMode=%s",
-		cfg.addr, cfg.namespace, cfg.image, cfg.driver, cfg.volumeMode)
+	log.Printf("runtime=nomad addr=%s namespace=%s image=%s driver=%s volumeMode=%s network=%s",
+		cfg.addr, cfg.namespace, cfg.image, cfg.driver, cfg.volumeMode, cfg.network)
 	return &nomadFactory{
 		cfg: cfg,
 		c:   c,
@@ -271,6 +275,15 @@ func nomadConfigFromEnv(get func(k, def string) string, mcfg Config) (*nomadConf
 	cfg.volumeSource = strings.TrimSpace(get("AF_NOMAD_VOLUME_SOURCE", ""))
 	if cfg.volumeMode == "nomad" && cfg.volumeSource == "" {
 		return nil, errors.New("nomad runtime: AF_NOMAD_VOLUME_SOURCE is required when AF_NOMAD_VOLUME_MODE=nomad")
+	}
+	// bridge reserves a port the cluster maps onto the container's own namespace; host
+	// lets the Agent bind the chosen port itself. A cluster with no CNI plugin has no
+	// portmap to honour the reservation with, and only host places a reachable Agent.
+	cfg.network = strings.ToLower(strings.TrimSpace(get("AF_NOMAD_NETWORK", "bridge")))
+	switch cfg.network {
+	case "bridge", "host":
+	default:
+		return nil, fmt.Errorf("nomad runtime: AF_NOMAD_NETWORK: want bridge or host, got %q", cfg.network)
 	}
 	if mcfg.Memory != "" {
 		if cfg.defaultMemBytes, err = parseDockerBytes(mcfg.Memory); err != nil {
@@ -884,16 +897,8 @@ func (n *nomadRuntime) buildJob(image string, port int, gen int64) *nomadJob {
 		// The workspace's own scratch. The home and the state are not here: they are the
 		// two areas that survive a stop (21 §21.2).
 		EphemeralDisk: &nomadEphemeralDisk{SizeMB: n.cfg.ephemeralMB},
-		// A bridge network, not the host's. The Agent listens on nomadAgentPort inside its
-		// own network namespace and Nomad maps the port the Control Plane chose onto it.
-		// Under mode = "host" the Agent would bind nomadAgentPort on the node itself:
-		// the port the Control Plane dials would have nothing behind it, and a second
-		// workspace placed on the same node would collide with the first on 7700.
-		Networks: []*nomadNetwork{{
-			ReservedPorts: []nomadPort{{Label: nomadPortLabel, Value: port, To: nomadAgentPort}},
-		}},
-		Tasks: []*nomadTask{task},
-		Meta:  map[string]string{nomadMetaWorkspace: n.wsName},
+		Tasks:         []*nomadTask{task},
+		Meta:          map[string]string{nomadMetaWorkspace: n.wsName},
 		// An agent that crashes is restarted, and a workspace is not destroyed because its
 		// agent fell over. Nomad has two levers and only one of them is unlimited, so the
 		// adapter sets the one that carries the guarantee and leaves the other alone.
@@ -915,6 +920,27 @@ func (n *nomadRuntime) buildJob(image string, port int, gen int64) *nomadJob {
 			Delay:     nomadDefaultRescheduleDelay,
 		},
 		Update: &nomadUpdateStrategy{MaxParallel: 1},
+	}
+	// A bridge network, not the host's. The Agent listens on nomadAgentPort inside its
+	// own network namespace and Nomad maps the port the Control Plane chose onto it.
+	// Under mode = "host" the Agent would bind nomadAgentPort on the node itself:
+	// the port the Control Plane dials would have nothing behind it, and a second
+	// workspace placed on the same node would collide with the first on 7700.
+	//
+	// AF_NOMAD_NETWORK=host is the other cluster: one with no CNI plugin has no portmap
+	// to honour the reservation with, so the mapping is never created and the port the
+	// Control Plane dials has nothing behind it. There the Agent binds the chosen port
+	// itself, which is also what keeps two workspaces on one node apart — they were
+	// never given the same port.
+	if n.cfg.network == "host" {
+		// The listen address is a fixed setting, set after the operator's WS_ENV is
+		// merged: a workspace whose Agent listens somewhere the Control Plane is not
+		// dialing starts and never answers.
+		task.Env["AGENT_ADDR"] = ":" + strconv.Itoa(port)
+	} else {
+		group.Networks = []*nomadNetwork{{
+			ReservedPorts: []nomadPort{{Label: nomadPortLabel, Value: port, To: nomadAgentPort}},
+		}}
 	}
 	if n.cfg.volumeMode == "nomad" {
 		group.Volumes = map[string]*nomadVolumeRequest{
@@ -970,11 +996,16 @@ func (n *nomadRuntime) bindHost(kind string) string {
 // taskConfig is the task driver's own block. For the docker driver it is the image, the
 // port label and, in the bind-mount mode, the three persistent areas.
 func (n *nomadRuntime) taskConfig(image string) map[string]any {
-	cfg := map[string]any{
-		"image": image,
+	cfg := map[string]any{"image": image}
+	if n.cfg.network == "host" && n.cfg.driver == "docker" {
+		// Keep the container out of a namespace of its own: the Agent binds the chosen
+		// port on the node, and there is no port to publish. raw_exec already runs on
+		// the host, and network_mode is not one of its config keys.
+		cfg["network_mode"] = "host"
+	} else if n.cfg.network == "bridge" {
 		// The port label the network block reserves. Nomad's container driver maps it to
 		// the container's listening port.
-		"ports": []string{nomadPortLabel},
+		cfg["ports"] = []string{nomadPortLabel}
 	}
 	if n.cfg.driver == "docker" && n.cfg.volumeMode == "bind" {
 		cfg["volumes"] = []string{

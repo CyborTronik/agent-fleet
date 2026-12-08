@@ -150,6 +150,15 @@ targetPort, a task definition's containerPort); this one maps with `to`.
 A restart keeps the port its job already holds, so the range does not walk upwards with every
 restart. A full range is an error that says so, not a port the cluster will refuse later.
 
+`AF_NOMAD_NETWORK=host` is the other cluster: one with no CNI plugin. Such a cluster has no
+portmap to honour the reservation with, so the mapping above is never created and the port
+the Control Plane dials has nothing behind it — a workspace starts, reports running, and
+never answers. There the task sets `network_mode = "host"`, reserves no port, and the Agent
+binds the chosen port itself through `AGENT_ADDR`, which the adapter sets after the
+operator's `WS_ENV` is merged so that no workspace can be pointed somewhere the Control
+Plane is not dialing. Two workspaces on one node stay apart because the Control Plane never
+gives them the same port, which is the property the bridge's namespace was carrying.
+
 ### 6. The per-start environment travels in the task's `Env`, and that is a known gap
 
 `AGENT_TOKEN` and the DEK go in the task's `Env`, which is readable from the job spec by

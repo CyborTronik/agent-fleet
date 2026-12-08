@@ -399,6 +399,7 @@ func TestNomadConfigRejectsBadValues(t *testing.T) {
 		{"volume type", map[string]string{"AF_NOMAD_WORKSPACE_IMAGE": "img", "AF_NOMAD_DATACENTERS": "dc1", "AF_NOMAD_VOLUME_TYPE": "nfs"}, "want host or csi"},
 		{"nomad volumes need a source", map[string]string{"AF_NOMAD_WORKSPACE_IMAGE": "img", "AF_NOMAD_DATACENTERS": "dc1", "AF_NOMAD_VOLUME_MODE": "nomad"}, "AF_NOMAD_VOLUME_SOURCE is required"},
 		{"empty prefix", map[string]string{"AF_NOMAD_WORKSPACE_IMAGE": "img", "AF_NOMAD_DATACENTERS": "dc1", "AF_NOMAD_JOB_PREFIX": "  "}, "must not be empty"},
+		{"network mode", map[string]string{"AF_NOMAD_WORKSPACE_IMAGE": "img", "AF_NOMAD_DATACENTERS": "dc1", "AF_NOMAD_NETWORK": "macvlan"}, "want bridge or host"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			// The image is unset rather than absent: envOr falls back to the default, and the
@@ -534,6 +535,53 @@ func TestNomadBuildJob(t *testing.T) {
 		if !found {
 			t.Errorf("no bind mount ends at %s: %v", want, vols)
 		}
+	}
+}
+
+// TestNomadHostNetworkJob pins the mode a cluster with no CNI plugin needs.
+//
+// On such a cluster the Docker driver has no portmap plugin to honour a reserved port
+// with, so the mapping the bridge mode depends on is never created and the Control
+// Plane dials a port nothing listens behind. Host networking removes the question: the
+// Agent binds the port the Control Plane chose itself. It cannot collide with a second
+// workspace on the same node, because the Control Plane never gives them the same port.
+func TestNomadHostNetworkJob(t *testing.T) {
+	f, _ := newTestNomad(t)
+	f.cfg.volumeMode = "bind"
+	f.cfg.layoutDriver = "none"
+	f.cfg.network = "host"
+	r := f.runtimeFor(testWorkspace())
+	job := r.buildJob("registry.example.com/af/workspace:test@sha256:"+strings.Repeat("a", 64), 21003, 4)
+
+	g := job.TaskGroups[0]
+	if len(g.Tasks) != 1 || g.Tasks[0].Name != nomadTaskName {
+		t.Fatalf("tasks = %+v, want the agent alone under layoutDriver=none", g.Tasks)
+	}
+	agent := g.Tasks[0]
+	if got := agent.Config["network_mode"]; got != "host" {
+		t.Errorf("network_mode = %v, want host", got)
+	}
+	// A reserved port under host networking asks the cluster to map a port onto a
+	// container that has no network namespace to map it into.
+	if len(g.Networks) != 0 {
+		t.Errorf("networks = %+v, want none: host networking has nothing to reserve in", g.Networks)
+	}
+	if _, ok := agent.Config["ports"]; ok {
+		t.Errorf("the agent task asks for the port label %v; host networking publishes no port", agent.Config["ports"])
+	}
+	// The Agent's own listen address is what makes the mode work. Left at its :7700
+	// default it would bind 7700 on the node while the Control Plane dials 21003.
+	if got := agent.Env["AGENT_ADDR"]; got != ":21003" {
+		t.Errorf("AGENT_ADDR = %q, want :21003 - the port the Control Plane chose", got)
+	}
+	// The listen address is a fixed setting, not one an operator's WS_ENV may move: a
+	// workspace whose Agent listens somewhere the Control Plane is not dialing is a
+	// workspace that starts and never answers.
+	f.cfg.templateEnv = append(f.cfg.templateEnv, "AGENT_ADDR=:1")
+	r2 := f.runtimeFor(testWorkspace())
+	job2 := r2.buildJob("registry.example.com/af/workspace:test@sha256:"+strings.Repeat("a", 64), 21003, 4)
+	if got := job2.TaskGroups[0].Tasks[0].Env["AGENT_ADDR"]; got != ":21003" {
+		t.Errorf("an operator's WS_ENV moved AGENT_ADDR to %q; the chosen port has to win", got)
 	}
 }
 

@@ -36,6 +36,7 @@ AF_NOMAD_JOB_PREFIX=af-ws
 AF_NOMAD_PORT_MIN=20000
 AF_NOMAD_PORT_MAX=29999
 AF_NOMAD_DATA_ROOT=/var/lib/agent-fleet
+AF_NOMAD_NETWORK=host               # bridge on a cluster with a CNI plugin; host without one
 ```
 
 The rest have defaults and are worth reading in `control-plane/internal/runtime/runtime_nomad.go`:
@@ -46,6 +47,30 @@ Plane cannot dial), `AF_NOMAD_CPU_MHZ`, `AF_NOMAD_MEMORY_MB`, `AF_NOMAD_EPHEMERA
 
 Every refusal names the variable that caused it, so a boot failure is diagnosable from the
 log line alone.
+
+## Which network a workspace gets
+
+`AF_NOMAD_NETWORK` decides how the Control Plane reaches the Agent, and the cluster decides
+which value is the right one.
+
+**`bridge` (the default)** gives the workspace its own network namespace. The Agent listens
+on 7700 inside it and the cluster maps the port the Control Plane chose onto that. This is
+the mode a cluster with a **CNI plugin** runs.
+
+**`host`** is the mode for a cluster **without** one. Such a cluster has no portmap to honour
+the reservation with, so the mapping is never created: the workspace starts, reports running,
+and never answers, because the port the Control Plane dials has nothing behind it. There the
+task runs on the node's network and the Agent binds the chosen port itself.
+
+The default is `bridge` because that is what the adapter was built and measured against, and
+because it is the mode that keeps a workspace off the node's own ports. **Check your cluster
+before you deploy**: if every Docker job on it sets `network_mode = "host"`, it has no CNI
+plugin and you need `host` here too. A wrong value is not a crash — it is a workspace that
+looks healthy and does not answer.
+
+`AF_NOMAD_NODE_ADDRESS` matters more in `host` mode than in `bridge` mode. The Control Plane
+dials the node's address directly, so a node that advertises an address the Control Plane
+cannot reach needs the override.
 
 ## The two storage modes
 
