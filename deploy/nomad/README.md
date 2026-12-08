@@ -43,7 +43,8 @@ The rest have defaults and are worth reading in `control-plane/internal/runtime/
 `AF_NOMAD_DRIVER` (docker), `AF_NOMAD_PIN_IMAGE` (true), `AF_NOMAD_VOLUME_MODE` (bind),
 `AF_NOMAD_VOLUME_TYPE` (host), `AF_NOMAD_LAYOUT_DRIVER` (none), `AF_NOMAD_HOME_UID` (1000),
 `AF_NOMAD_NODE_ADDRESS` (override for a cluster whose nodes advertise an address the Control
-Plane cannot dial), `AF_NOMAD_CPU_MHZ`, `AF_NOMAD_MEMORY_MB`, `AF_NOMAD_EPHEMERAL_DISK_MB`.
+Plane cannot dial), `AF_NOMAD_NODE_EXCLUDE` (comma-separated node names the scheduler must
+never place a workspace on), `AF_NOMAD_CPU_MHZ`, `AF_NOMAD_MEMORY_MB`, `AF_NOMAD_EPHEMERAL_DISK_MB`.
 
 Every refusal names the variable that caused it, so a boot failure is diagnosable from the
 log line alone.
@@ -103,7 +104,10 @@ cluster. Before calling a deployment production, run this on the cluster itself:
 3. Confirm the Control Plane's workspace list shows the workspace `running` and that its
    address is the node's address and the port the job's `Meta` records — not the loopback
    fallback. A loopback address means the node advertises an address the Control Plane cannot
-   dial; set `AF_NOMAD_NODE_ADDRESS`.
+   dial; set `AF_NOMAD_NODE_ADDRESS`. A node whose firewall drops the workspace port range is
+   worse than an unadvertised address: the allocation runs and nothing answers it. Exclude that
+   node with `AF_NOMAD_NODE_EXCLUDE` so the scheduler places workspaces only where the Control
+   Plane can reach them.
 4. Open a terminal in the workspace and confirm the agent answers.
 5. Stop it and confirm the job reads Count 0 and the allocation goes down. A stop issued
    while the job is still placing takes a few seconds longer than the same stop on a settled

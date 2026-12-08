@@ -434,6 +434,39 @@ func TestNomadJobID(t *testing.T) {
 
 // --- the job spec ---
 
+// AF_NOMAD_NODE_EXCLUDE keeps the scheduler off nodes the Control Plane cannot dial: a
+// placement there runs an agent nobody can reach, which reads as a dead workspace rather
+// than as a placement the deployment never wanted. One `not_in` constraint for the whole
+// list, and none at all when the list is empty.
+func TestNomadJobNodeExclude(t *testing.T) {
+	t.Setenv("AF_NOMAD_NODE_EXCLUDE", "agentic.3fun.space, ,turbo-gpu")
+	f, _ := newTestNomad(t)
+	if got := strings.Join(f.cfg.nodeExclude, "|"); got != "agentic.3fun.space|turbo-gpu" {
+		t.Fatalf("nodeExclude = %q, want the two names with the blank dropped", got)
+	}
+	f.cfg.volumeMode = "bind"
+	f.cfg.layoutDriver = "raw_exec"
+	r := f.runtimeFor(testWorkspace())
+	job := r.buildJob("registry.example.com/af/workspace:test@sha256:"+strings.Repeat("a", 64), 21003, 4)
+	if len(job.Constraints) != 1 {
+		t.Fatalf("job has %d constraints, want 1", len(job.Constraints))
+	}
+	c := job.Constraints[0]
+	if c.LTarget != "node.name" || c.Operand != "not_in" {
+		t.Errorf("constraint = %+v, want node.name not_in", c)
+	}
+	if c.RTarget != "agentic.3fun.space,turbo-gpu" {
+		t.Errorf("RTarget = %q, want the comma-joined names", c.RTarget)
+	}
+
+	f.cfg.nodeExclude = nil
+	r = f.runtimeFor(testWorkspace())
+	job = r.buildJob("registry.example.com/af/workspace:test@sha256:"+strings.Repeat("a", 64), 21003, 4)
+	if len(job.Constraints) != 0 {
+		t.Errorf("job has %d constraints with no exclusion list, want 0", len(job.Constraints))
+	}
+}
+
 func TestNomadBuildJob(t *testing.T) {
 	f, _ := newTestNomad(t)
 	f.cfg.volumeMode = "bind"

@@ -206,6 +206,16 @@ the unlimited one — a task that exhausts its restarts is replaced by a fresh a
 rather than left failed — and the adapter writes `Unlimited` into the job instead of resting
 it on a default that could change.
 
+### 10. `AF_NOMAD_NODE_EXCLUDE` keeps workspaces off nodes the Control Plane cannot dial
+
+A placement runs an agent the Control Plane dials at the address the node advertises plus the
+port the job records. A node whose firewall drops that port range produces a workspace that is
+running and unreachable, which reads as a dead workspace rather than as a placement the
+deployment never wanted. `AF_NOMAD_NODE_EXCLUDE` is a comma-separated list of node names that
+becomes one `node.name not_in` constraint on every workspace job. Measured 2026-12-08: on one
+node of a five-node cluster, SYNs to the workspace port range timed out while every other node
+answered with RST in about 6 ms — the agent was up and undialable.
+
 ## Consequences
 
 - A Nomad cluster with a Docker-capable client runs Agent Fleet workspaces with no Consul

@@ -148,6 +148,12 @@ type nomadConfig struct {
 	// nodeAddress overrides the host Endpoint is built from, for a cluster whose nodes
 	// advertise an address the CP cannot dial.
 	nodeAddress string
+	// nodeExclude is AF_NOMAD_NODE_EXCLUDE: node names the scheduler must never place a
+	// workspace on, as a `node.name not in` constraint. For a node whose firewall drops
+	// the workspace port range, a placement there would run an agent the Control Plane
+	// can never dial (measured 2026-12-08: SYNs to the port range timed out on one node
+	// while every other node answered with RST, so the agent was up and unreachable).
+	nodeExclude []string
 
 	sessionCmd  string
 	templateEnv []string // Config.ExtraEnv: WS_ENV and the egress proxy variables
@@ -216,6 +222,7 @@ func nomadConfigFromEnv(get func(k, def string) string, mcfg Config) (*nomadConf
 		layoutDriver: get("AF_NOMAD_LAYOUT_DRIVER", nomadLayoutDriverNone),
 		homeUID:      nomadDevUID,
 		nodeAddress:  strings.TrimSpace(get("AF_NOMAD_NODE_ADDRESS", "")),
+		nodeExclude:  splitCSV(get("AF_NOMAD_NODE_EXCLUDE", "")),
 		sessionCmd:   mcfg.SessionCmd,
 		templateEnv:  append([]string(nil), mcfg.ExtraEnv...),
 	}
@@ -959,7 +966,7 @@ func (n *nomadRuntime) buildJob(image string, port int, gen int64) *nomadJob {
 		// would have to forward SIGTERM for the two-stage stop to mean anything.
 		group.Tasks = append([]*nomadTask{n.layoutTask()}, group.Tasks...)
 	}
-	return &nomadJob{
+	job := &nomadJob{
 		ID:          n.jobID,
 		Name:        n.jobID,
 		Type:        "service",
@@ -969,6 +976,16 @@ func (n *nomadRuntime) buildJob(image string, port int, gen int64) *nomadJob {
 		Meta:        meta,
 		TaskGroups:  []*nomadTaskGroup{group},
 	}
+	if len(n.cfg.nodeExclude) > 0 {
+		// One constraint for the whole list: `not_in` takes the set, and a constraint
+		// per name would be N filters for the scheduler to walk on every placement.
+		job.Constraints = append(job.Constraints, &nomadConstraint{
+			LTarget: "node.name",
+			Operand: "not_in",
+			RTarget: strings.Join(n.cfg.nodeExclude, ","),
+		})
+	}
+	return job
 }
 
 // layoutNeeded reports whether the bind-mount mode has to create and own the directories.

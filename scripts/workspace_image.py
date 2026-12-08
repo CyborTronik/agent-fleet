@@ -98,7 +98,9 @@ class Dockerfile:
         if not froms:
             raise ImageError(f"{DOCKERFILE}: no FROM line")
         self.base = froms[-1]
-        m = re.search(r"-(" + "|".join(DEBIAN) + r")\b", self.base)
+        # The separator is "-" on a language base (node:22-trixie-slim) and ":" on a
+        # Debian base (debian:trixie-slim); both carry the codename the apt rows read.
+        m = re.search(r"[-:](" + "|".join(DEBIAN) + r")\b", self.base)
         self.debian = f"{DEBIAN[m.group(1)]} ({m.group(1)})" if m else None
         self.bins = set(re.findall(r"/usr/local/bin/([A-Za-z0-9._-]+)", self.text))
         # One logical line per RUN, so an install's package list is the text up to its && or ;.
