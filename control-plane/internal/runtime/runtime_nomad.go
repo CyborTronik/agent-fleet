@@ -169,6 +169,12 @@ type nomadConfig struct {
 	registryPass string
 	// registryServer is AF_NOMAD_REGISTRY_SERVER, defaulted to the image's own host.
 	registryServer string
+	// registryVar is AF_NOMAD_REGISTRY_VAR: a Nomad variable holding the same pair, as
+	// registry_user / registry_pass. Preferred over the env pair, because the env one travels
+	// through the job's secret block and a missing key there renders as a literal placeholder
+	// instead of failing — a silent way to end up with "${secret...}" as a username. The
+	// variable is read at Start, where a miss shows up in the log.
+	registryVar string
 
 	sessionCmd  string
 	templateEnv []string // Config.ExtraEnv: WS_ENV and the egress proxy variables
@@ -240,6 +246,7 @@ func nomadConfigFromEnv(get func(k, def string) string, mcfg Config) (*nomadConf
 		nodeExclude:  splitCSV(get("AF_NOMAD_NODE_EXCLUDE", "")),
 		registryUser: strings.TrimSpace(get("AF_NOMAD_REGISTRY_USER", "")),
 		registryPass: get("AF_NOMAD_REGISTRY_PASS", ""),
+		registryVar:  strings.TrimSpace(get("AF_NOMAD_REGISTRY_VAR", "")),
 		sessionCmd:   mcfg.SessionCmd,
 		templateEnv:  append([]string(nil), mcfg.ExtraEnv...),
 	}
@@ -257,6 +264,12 @@ func nomadConfigFromEnv(get func(k, def string) string, mcfg Config) (*nomadConf
 	}
 	if v := strings.TrimSpace(get("AF_NOMAD_REGISTRY_SERVER", "")); v != "" {
 		cfg.registryServer = v
+	}
+	// A placeholder that never rendered is not a username: the job's secret block leaves the
+	// literal in place when the variable or the key is missing. Treat it as no credential, so
+	// the failure is the honest "no auth" one and the variable path below gets its chance.
+	if strings.HasPrefix(cfg.registryUser, "${secret.") {
+		cfg.registryUser, cfg.registryPass = "", ""
 	}
 	// Half a credential is a boot error, not a warning: it would silently fall back to the
 	// unauthenticated pull this exists to remove.
@@ -1109,6 +1122,33 @@ func (n *nomadRuntime) bindHost(kind string) string {
 	return base + "/" + n.jobID + "-" + kind
 }
 
+// registryCreds resolves the registry credentials the workspace image's pull needs: the
+// Nomad variable named by AF_NOMAD_REGISTRY_VAR first (read fresh, so a rotation reaches the
+// next start), else the env pair. Empty means "no auth", which is right for a public registry
+// and for a node that already holds the image.
+func (n *nomadRuntime) registryCreds() (string, string) {
+	if n.cfg.registryVar != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		items, err := n.c.variable(ctx, n.cfg.registryVar)
+		if err != nil {
+			// Named, not swallowed: an unreadable credential store is exactly the state that
+			// turns into "unauthorized" on the node, and the Control Plane's log is where a
+			// reader looks first.
+			log.Printf("nomad: registry credentials: variable %s: %v", n.cfg.registryVar, err)
+		} else {
+			user := strings.TrimSpace(items["registry_user"])
+			pass := items["registry_pass"]
+			if user != "" && pass != "" {
+				return user, pass
+			}
+			log.Printf("nomad: registry credentials: variable %s has no usable registry_user/registry_pass (%d item(s), user set=%t, pass set=%t)",
+				n.cfg.registryVar, len(items), user != "", pass != "")
+		}
+	}
+	return n.cfg.registryUser, n.cfg.registryPass
+}
+
 // taskConfig is the task driver's own block. For the docker driver it is the image, the
 // port label and, in the bind-mount mode, the three persistent areas.
 func (n *nomadRuntime) taskConfig(image string) map[string]any {
@@ -1123,12 +1163,13 @@ func (n *nomadRuntime) taskConfig(image string) map[string]any {
 		// the container's listening port.
 		cfg["ports"] = []string{nomadPortLabel}
 	}
-	if n.cfg.driver == "docker" && n.cfg.registryUser != "" {
+	regUser, regPass := n.registryCreds()
+	if n.cfg.driver == "docker" && regUser != "" {
 		// The docker driver's task auth block: the node pulls the image with these
 		// credentials instead of failing with "unauthorized" on a private registry.
 		auth := map[string]any{
-			"username": n.cfg.registryUser,
-			"password": n.cfg.registryPass,
+			"username": regUser,
+			"password": regPass,
 		}
 		if n.cfg.registryServer != "" {
 			auth["server_address"] = n.cfg.registryServer

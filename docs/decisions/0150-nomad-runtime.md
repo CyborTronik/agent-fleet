@@ -276,6 +276,13 @@ the image's own host. Half a credential is a boot error rather than a warning: i
 fall back to the unauthenticated pull this removes. With both unset nothing is written, which
 keeps a public registry and a pre-pulled image working.
 
+The pair is read from a Nomad variable (`AF_NOMAD_REGISTRY_VAR`) at every start rather than from
+the job's environment: the environment only reaches a task through the job's `secret` block, and
+Nomad renders a missing key there as the literal `${secret.…}` instead of failing — measured
+2026-12-09, which is how a workspace ended up trying to authenticate as a placeholder string. A
+variable read at start also picks up a rotation without a redeploy, and a miss is a log line
+instead of a silent wrong value. The environment pair stays as the fallback.
+
 The cost is that the credential is visible to anyone who can read jobs, the same exposure as the
 Control Plane's Nomad token in decision 6; a deployment that cannot accept it should keep the
 pre-pull and accept that a node can lose the image.

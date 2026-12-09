@@ -42,9 +42,10 @@ AF_NOMAD_NETWORK=host               # bridge on a cluster with a CNI plugin; hos
 The rest have defaults and are worth reading in `control-plane/internal/runtime/runtime_nomad.go`:
 `AF_NOMAD_DRIVER` (docker), `AF_NOMAD_PIN_IMAGE` (true), `AF_NOMAD_VOLUME_MODE` (bind),
 `AF_NOMAD_VOLUME_TYPE` (host), `AF_NOMAD_LAYOUT_DRIVER` (none), `AF_NOMAD_HOME_UID` (1000),
-`AF_NOMAD_REGISTRY_USER` / `AF_NOMAD_REGISTRY_PASS` (credentials for the registry the
-workspace image lives in, written into the task's docker `auth` block so a node can pull the
-image itself; set both or neither), `AF_NOMAD_REGISTRY_SERVER` (defaults to the image's host),
+`AF_NOMAD_REGISTRY_VAR` (a Nomad variable holding `registry_user` / `registry_pass`, read at
+every start — the preferred home, see below), `AF_NOMAD_REGISTRY_USER` /
+`AF_NOMAD_REGISTRY_PASS` (the same pair from the environment, used only when the variable is
+absent), `AF_NOMAD_REGISTRY_SERVER` (defaults to the image's host),
 `AF_NOMAD_NODE_ADDRESS` (override for a cluster whose nodes advertise an address the Control
 Plane cannot dial), `AF_NOMAD_NODE_EXCLUDE` (comma-separated node names the scheduler must
 never place a workspace on), `AF_NOMAD_CPU_MHZ`, `AF_NOMAD_MEMORY_MB`, `AF_NOMAD_EPHEMERAL_DISK_MB`.

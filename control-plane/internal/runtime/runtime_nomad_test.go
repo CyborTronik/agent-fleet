@@ -32,6 +32,8 @@ type fakeNomad struct {
 	nodeAddr string
 	// evals are returned by GET /v1/job/<id>/evaluations for every job.
 	evals []nomadEvaluation
+	// vars are served by GET /v1/var/<path>.
+	vars map[string]map[string]string
 	// registerErr, when set, fails every PUT /v1/jobs.
 	registerErr error
 	// scaleBlocked is how many leading PUT /v1/job/<id>/scale calls the fake refuses with
@@ -78,6 +80,17 @@ func (f *fakeNomad) handler() http.Handler {
 	})
 	mux.HandleFunc("/v1/allocation/", f.allocEndpoint)
 	mux.HandleFunc("/v1/node/", f.nodeEndpoint)
+	mux.HandleFunc("/v1/var/", func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/v1/var/")
+		f.mu.Lock()
+		items, ok := f.vars[path]
+		f.mu.Unlock()
+		if !ok {
+			http.Error(w, "variable not found", http.StatusNotFound)
+			return
+		}
+		writeJSON(w, map[string]any{"Path": path, "Items": items})
+	})
 	return mux
 }
 
@@ -1355,5 +1368,34 @@ func TestNomadStartResubmitsAfterAFailedAllocation(t *testing.T) {
 	f.mu.Unlock()
 	if n.NeedsResubmit(context.Background()) {
 		t.Fatal("a pending allocation asked for a resubmit")
+	}
+}
+
+// The variable is the credential's real home: the job env only reaches a task through the
+// secret block, which renders a missing key as a literal placeholder instead of failing.
+func TestNomadRegistryCredsFromVariable(t *testing.T) {
+	f := newFakeNomad()
+	f.vars = map[string]map[string]string{
+		"agent-fleet-registry": {"registry_user": "ci", "registry_pass": "s3cret"},
+	}
+	s := f.server(t)
+	cfg := testNomadConfig(t, s.URL)
+	cfg.registryVar = "agent-fleet-registry"
+	cfg.registryUser, cfg.registryPass = "", ""
+	n := &nomadRuntime{cfg: cfg, c: mustNomadClient(t, s.URL), jobID: "j"}
+	user, pass := n.registryCreds()
+	if user != "ci" || pass != "s3cret" {
+		t.Fatalf("creds = %q/%q, want the variable's", user, pass)
+	}
+	auth, ok := n.taskConfig("img:1")["auth"].(map[string]any)
+	if !ok || auth["username"] != "ci" {
+		t.Fatalf("task config auth = %v", n.taskConfig("img:1")["auth"])
+	}
+
+	// A missing variable falls back to the env pair and never invents a credential.
+	cfg.registryVar = "absent"
+	cfg.registryUser, cfg.registryPass = "envuser", "envpass"
+	if u, p := n.registryCreds(); u != "envuser" || p != "envpass" {
+		t.Fatalf("fallback creds = %q/%q", u, p)
 	}
 }

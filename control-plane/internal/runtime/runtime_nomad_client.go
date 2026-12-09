@@ -326,6 +326,20 @@ func (c *nomadClient) evaluations(ctx context.Context, jobID string) ([]nomadEva
 	return out, nil
 }
 
+// variable reads a Nomad variable's items. The Control Plane's workload identity is granted
+// read on the paths it uses (ci/scripts/agent-fleet-token.sh applies the policy), so a
+// credential can live in the cluster instead of in the job spec's env — where it would also
+// have to survive a second render path (the secret block) to reach a task.
+func (c *nomadClient) variable(ctx context.Context, path string) (map[string]string, error) {
+	var out struct {
+		Items map[string]string `json:"Items"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/v1/var/"+url.PathEscape(path), nil, nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Items, nil
+}
+
 // node reads one node, for the address Endpoint is built from.
 func (c *nomadClient) node(ctx context.Context, id string) (*nomadNode, error) {
 	var out nomadNode
