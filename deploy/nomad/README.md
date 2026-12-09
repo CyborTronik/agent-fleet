@@ -42,6 +42,9 @@ AF_NOMAD_NETWORK=host               # bridge on a cluster with a CNI plugin; hos
 The rest have defaults and are worth reading in `control-plane/internal/runtime/runtime_nomad.go`:
 `AF_NOMAD_DRIVER` (docker), `AF_NOMAD_PIN_IMAGE` (true), `AF_NOMAD_VOLUME_MODE` (bind),
 `AF_NOMAD_VOLUME_TYPE` (host), `AF_NOMAD_LAYOUT_DRIVER` (none), `AF_NOMAD_HOME_UID` (1000),
+`AF_NOMAD_REGISTRY_USER` / `AF_NOMAD_REGISTRY_PASS` (credentials for the registry the
+workspace image lives in, written into the task's docker `auth` block so a node can pull the
+image itself; set both or neither), `AF_NOMAD_REGISTRY_SERVER` (defaults to the image's host),
 `AF_NOMAD_NODE_ADDRESS` (override for a cluster whose nodes advertise an address the Control
 Plane cannot dial), `AF_NOMAD_NODE_EXCLUDE` (comma-separated node names the scheduler must
 never place a workspace on), `AF_NOMAD_CPU_MHZ`, `AF_NOMAD_MEMORY_MB`, `AF_NOMAD_EPHEMERAL_DISK_MB`.
@@ -68,6 +71,16 @@ Each start writes its own output to `~/.local/share/agent-fleet/start.log`, with
 start kept as `start.prev.log`; once the Agent answers, read those files from the Console's
 file view instead of reaching for `docker logs` on the node. Set both budgets to `0` only on a
 cluster whose egress you control.
+
+## A workspace that never starts: check the image pull first
+
+The Nomad docker driver presents no registry credentials, so a private workspace image can
+only be pulled when the task carries auth. With `AF_NOMAD_REGISTRY_USER`/`_PASS` set the
+adapter writes the driver's `auth` block and every node pulls the image itself; without them
+the image has to be present already, and a node that lost it (a prune, a fresh cache, a new
+node) fails the start with `error from registry: unauthorized` in the allocation's task
+events. Read the events, not the Console: `nomad alloc status <id>` shows the driver's own
+message, and the workspace job is `<AF_NOMAD_JOB_PREFIX>-<workspace name>`.
 
 ## Which network a workspace gets
 

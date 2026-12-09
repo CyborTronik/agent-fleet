@@ -1267,3 +1267,49 @@ func TestNomadStartResubmitsABlockedPlacement(t *testing.T) {
 		})
 	}
 }
+
+// A private workspace image needs the driver's own auth block: the Nomad docker driver
+// presents no registry credentials, so without it a node that does not already hold the
+// image fails the pull with "unauthorized" and the workspace never starts. Measured
+// 2026-12-09 on a purged-and-restarted workspace.
+func TestNomadTaskCarriesRegistryAuth(t *testing.T) {
+	t.Setenv("AF_NOMAD_ADDR", "http://127.0.0.1:1")
+	t.Setenv("AF_NOMAD_WORKSPACE_IMAGE", "git.example.com/af/workspace:test")
+	t.Setenv("AF_NOMAD_PORT_MIN", "21000")
+	t.Setenv("AF_NOMAD_PORT_MAX", "21010")
+	t.Setenv("AF_NOMAD_REGISTRY_USER", "ci")
+	t.Setenv("AF_NOMAD_REGISTRY_PASS", "s3cret")
+	cfg, err := nomadConfigFromEnv(envOr, Config{Image: "git.example.com/af/workspace:test"})
+	if err != nil {
+		t.Fatalf("nomadConfigFromEnv: %v", err)
+	}
+	if cfg.registryServer != "git.example.com" {
+		t.Fatalf("registry server %q, want the image's host", cfg.registryServer)
+	}
+	n := &nomadRuntime{cfg: cfg, jobID: "af-ws-x"}
+	got, ok := n.taskConfig("git.example.com/af/workspace:test")["auth"]
+	auth, _ := got.(map[string]any)
+	if !ok || auth == nil {
+		t.Fatalf("task config carries no auth block: %v", n.taskConfig("img:1"))
+	}
+	if auth["username"] != "ci" || auth["password"] != "s3cret" || auth["server_address"] != "git.example.com" {
+		t.Fatalf("auth block = %v", auth)
+	}
+
+	// Half a credential is a boot error: it would fall back to the unauthenticated pull.
+	t.Setenv("AF_NOMAD_REGISTRY_PASS", "")
+	if _, err := nomadConfigFromEnv(envOr, Config{Image: "git.example.com/af/workspace:test"}); err == nil {
+		t.Fatal("a registry user without a password booted")
+	}
+
+	// No credentials at all is still valid (a public registry, or a pre-pulled image).
+	t.Setenv("AF_NOMAD_REGISTRY_USER", "")
+	t.Setenv("AF_NOMAD_REGISTRY_PASS", "")
+	cfg, err = nomadConfigFromEnv(envOr, Config{Image: "git.example.com/af/workspace:test"})
+	if err != nil {
+		t.Fatalf("nomadConfigFromEnv without credentials: %v", err)
+	}
+	if _, ok := (&nomadRuntime{cfg: cfg, jobID: "j"}).taskConfig("img:1")["auth"]; ok {
+		t.Fatal("an auth block appeared without credentials")
+	}
+}

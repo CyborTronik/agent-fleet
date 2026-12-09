@@ -244,6 +244,27 @@ for the Agent to answer `/healthz`. The start's output is also kept as
 a client node is exactly what this deployment's operator cannot reach. `make workspace-tests`
 fails if a new pre-exec network call arrives without a cap.
 
+### 12. The workspace job carries the registry's credentials
+
+The docker driver pulls a task's image through the node's daemon and presents no registry
+credentials of its own, so a private image only starts where it is already present. That holds
+until something removes it — a prune, a reboot with a fresh cache, a node added later, a job
+purged and re-submitted — and then the workspace fails with `error from registry: unauthorized`
+while every other part of the deployment is healthy (measured 2026-12-09: a purged-and-restarted
+workspace never started, and the task state said exactly that). A pre-pull step cannot cover it,
+because it runs on a deploy, not on a start.
+
+The driver's task config does accept an `auth` block (`username`, `password`,
+`server_address`, verified in 2.1.1's own `drivers/docker/config.go`), so the adapter writes one
+whenever `AF_NOMAD_REGISTRY_USER` and `AF_NOMAD_REGISTRY_PASS` are set, defaulting the server to
+the image's own host. Half a credential is a boot error rather than a warning: it would silently
+fall back to the unauthenticated pull this removes. With both unset nothing is written, which
+keeps a public registry and a pre-pulled image working.
+
+The cost is that the credential is visible to anyone who can read jobs, the same exposure as the
+Control Plane's Nomad token in decision 6; a deployment that cannot accept it should keep the
+pre-pull and accept that a node can lose the image.
+
 ## Consequences
 
 - A Nomad cluster with a Docker-capable client runs Agent Fleet workspaces with no Consul

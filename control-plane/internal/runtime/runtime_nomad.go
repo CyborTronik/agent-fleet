@@ -155,6 +155,21 @@ type nomadConfig struct {
 	// while every other node answered with RST, so the agent was up and unreachable).
 	nodeExclude []string
 
+	// registryUser/registryPass are AF_NOMAD_REGISTRY_USER / _PASS: credentials for the
+	// registry the workspace image lives in. The Nomad docker driver presents no
+	// registry auth of its own, so a private image fails the pull with "unauthorized"
+	// unless it is already on the node — and an image that a prune, a reboot or a fresh
+	// node took away leaves a workspace that cannot start at all. The driver's task
+	// config does carry an auth block, which is what these fill in: with it the node
+	// pulls the image itself, so no pre-pull step has to run before a workspace start.
+	// Measured 2026-12-09: a workspace purged and restarted on a node whose cached image
+	// had gone failed with "error from registry: unauthorized" until the credentials
+	// travelled with the job.
+	registryUser string
+	registryPass string
+	// registryServer is AF_NOMAD_REGISTRY_SERVER, defaulted to the image's own host.
+	registryServer string
+
 	sessionCmd  string
 	templateEnv []string // Config.ExtraEnv: WS_ENV and the egress proxy variables
 	// defaultMemBytes is Config.Memory (WS_MEMORY) in bytes; 0 = no default.
@@ -223,6 +238,8 @@ func nomadConfigFromEnv(get func(k, def string) string, mcfg Config) (*nomadConf
 		homeUID:      nomadDevUID,
 		nodeAddress:  strings.TrimSpace(get("AF_NOMAD_NODE_ADDRESS", "")),
 		nodeExclude:  splitCSV(get("AF_NOMAD_NODE_EXCLUDE", "")),
+		registryUser: strings.TrimSpace(get("AF_NOMAD_REGISTRY_USER", "")),
+		registryPass: get("AF_NOMAD_REGISTRY_PASS", ""),
 		sessionCmd:   mcfg.SessionCmd,
 		templateEnv:  append([]string(nil), mcfg.ExtraEnv...),
 	}
@@ -231,6 +248,20 @@ func nomadConfigFromEnv(get func(k, def string) string, mcfg Config) (*nomadConf
 	}
 	if _, err := parseImageReference(cfg.image); err != nil {
 		return nil, fmt.Errorf("nomad runtime: AF_NOMAD_WORKSPACE_IMAGE: %w", err)
+	}
+	// The auth block needs a server address; the image's own host is the one that matters,
+	// so an operator only names it when the registry answers on a different name than the
+	// image reference uses.
+	if ref, err := parseImageReference(cfg.image); err == nil && ref.host != "" {
+		cfg.registryServer = ref.host
+	}
+	if v := strings.TrimSpace(get("AF_NOMAD_REGISTRY_SERVER", "")); v != "" {
+		cfg.registryServer = v
+	}
+	// Half a credential is a boot error, not a warning: it would silently fall back to the
+	// unauthenticated pull this exists to remove.
+	if (cfg.registryUser == "") != (cfg.registryPass == "") {
+		return nil, errors.New("nomad runtime: AF_NOMAD_REGISTRY_USER and AF_NOMAD_REGISTRY_PASS must be set together")
 	}
 	cfg.datacenters = splitCSV(get("AF_NOMAD_DATACENTERS", "dc1"))
 	if len(cfg.datacenters) == 0 {
@@ -1065,6 +1096,18 @@ func (n *nomadRuntime) taskConfig(image string) map[string]any {
 		// The port label the network block reserves. Nomad's container driver maps it to
 		// the container's listening port.
 		cfg["ports"] = []string{nomadPortLabel}
+	}
+	if n.cfg.driver == "docker" && n.cfg.registryUser != "" {
+		// The docker driver's task auth block: the node pulls the image with these
+		// credentials instead of failing with "unauthorized" on a private registry.
+		auth := map[string]any{
+			"username": n.cfg.registryUser,
+			"password": n.cfg.registryPass,
+		}
+		if n.cfg.registryServer != "" {
+			auth["server_address"] = n.cfg.registryServer
+		}
+		cfg["auth"] = auth
 	}
 	if n.cfg.driver == "docker" && n.cfg.volumeMode == "bind" {
 		cfg["volumes"] = []string{
