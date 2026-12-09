@@ -1213,8 +1213,20 @@ func TestNomadStartResubmitsABlockedPlacement(t *testing.T) {
 		evals    []nomadEvaluation
 		register int // how many PUT /v1/jobs calls the start is expected to make
 	}{
-		{"blocked", []nomadEvaluation{{Status: "blocked"}}, 1},
-		{"complete", []nomadEvaluation{{Status: "complete"}}, 0},
+		{"blocked", []nomadEvaluation{{Status: "blocked", CreateIndex: 10}}, 1},
+		{"complete", []nomadEvaluation{{Status: "complete", CreateIndex: 10}}, 0},
+		// The live cluster answered in this shape: the newest attempt blocked, earlier ones
+		// complete, and no order to rely on.
+		{"newest blocked among complete", []nomadEvaluation{
+			{Status: "blocked", CreateIndex: 125584},
+			{Status: "complete", CreateIndex: 125578},
+			{Status: "complete", CreateIndex: 125359},
+			{Status: "complete", CreateIndex: 125583},
+		}, 1},
+		{"newest complete after a blocked attempt", []nomadEvaluation{
+			{Status: "complete", CreateIndex: 125584},
+			{Status: "blocked", CreateIndex: 125359},
+		}, 0},
 		{"no evaluations yet", nil, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

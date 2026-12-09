@@ -593,12 +593,16 @@ func (n *nomadRuntime) placementBlocked(ctx context.Context) bool {
 		}
 		return false
 	}
-	for i := len(evals) - 1; i >= 0; i-- {
-		if evals[i].Status != "blocked" {
-			return false
+	// Nomad does not promise an order here (a real cluster answered blocked/complete/
+	// complete/complete interleaved by index), so the decision is made on the newest
+	// attempt alone: the schedule that matters is the one it just made.
+	var newest *nomadEvaluation
+	for i := range evals {
+		if newest == nil || evals[i].CreateIndex >= newest.CreateIndex {
+			newest = &evals[i]
 		}
 	}
-	return len(evals) > 0
+	return newest != nil && newest.Status == "blocked"
 }
 
 // PlacementBlocked is runtime.PlacementBlocked: true while the scheduler refuses this
