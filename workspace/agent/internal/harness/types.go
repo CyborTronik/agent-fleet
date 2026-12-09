@@ -30,6 +30,7 @@ package harness
 import (
 	"context"
 	"encoding/json"
+	"errors"
 )
 
 // Role is the OpenAI-compatible chat role llama-server's /v1/chat/completions expects.
@@ -151,6 +152,14 @@ type EngineError struct {
 }
 
 func (e *EngineError) Error() string { return e.Message }
+
+// ErrCountUnsupported is what InputTokens returns when the engine does not implement the
+// pre-send count at all — llama-server's `POST /v1/chat/completions/input_tokens` is that
+// endpoint, and a deployment's engine need not be a llama-server: LiteLLM answers 404 there.
+// It is a sentinel rather than an EngineError because it is not a refusal: the turn may go
+// ahead, there is simply no exact number to judge compaction on. A caller that needs the
+// number falls back to "unknown", never to an estimate (decision 8).
+var ErrCountUnsupported = errors.New("engine does not implement the pre-send token count")
 
 // Retryable reports whether asking again, later, can plausibly do better.
 func (e *EngineError) Retryable() bool { return e.Kind == EngineWaking }

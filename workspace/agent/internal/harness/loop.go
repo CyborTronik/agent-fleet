@@ -313,6 +313,13 @@ func maybeCompact(ctx context.Context, client Client, rt *Runtime, tools []ToolD
 		tokens, ierr = client.InputTokens(ctx, send, tools)
 		return ierr
 	}); err != nil {
+		if errors.Is(err, ErrCountUnsupported) {
+			// No exact count from this engine, so no compaction judgement: send what we have.
+			// Skipping the judgement is the honest answer — decision 8 forbids inventing a
+			// number, and refusing the turn (the old behaviour) is worse for the member than
+			// an over-window request the engine itself will refuse, visibly, if it is too big.
+			return send, full, false, nil
+		}
 		return nil, full, false, err
 	}
 	if !NeedsCompaction(tokens, reserved, window) {

@@ -378,6 +378,14 @@ func (c *client) InputTokens(ctx context.Context, messages []Message, tools []To
 	if err != nil {
 		return 0, fmt.Errorf("lcpp: reading the input_tokens answer: %w", err)
 	}
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
+		// The engine is not a llama-server: it has no pre-send count endpoint. Not a refusal
+		// of the request — the chat completion path is a different URL and may be perfectly
+		// healthy — so this must not end the turn. Measured 2026-12-09: a LiteLLM-backed
+		// deployment answered 404 here, the loop treated it as fatal, and every lcpp turn
+		// ended before Send, so a member typing in the chat got no reply at all.
+		return 0, ErrCountUnsupported
+	}
 	if resp.StatusCode != http.StatusOK {
 		return 0, readHTTPError(resp.StatusCode, body)
 	}

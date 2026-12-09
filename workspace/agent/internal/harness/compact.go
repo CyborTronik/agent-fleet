@@ -12,6 +12,7 @@ package harness
 
 import (
 	"context"
+	"errors"
 	"strings"
 )
 
@@ -160,6 +161,11 @@ func Compact(ctx context.Context, client Client, systemPrompt string, full []Mes
 func PrepareTurn(ctx context.Context, client Client, tools []ToolDef, systemPrompt string, full []Message, reservedOutput, window int) (newFull, send []Message, err error) {
 	send = BuildSendMessages(systemPrompt, full)
 	tokens, err := client.InputTokens(ctx, send, tools)
+	if errors.Is(err, ErrCountUnsupported) {
+		// The engine has no pre-send count endpoint. There is nothing exact to judge
+		// compaction on and decision 8 forbids estimating one, so the turn goes out as it is.
+		return full, send, nil
+	}
 	if err != nil {
 		return full, send, err
 	}
