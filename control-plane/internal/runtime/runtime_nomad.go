@@ -636,9 +636,35 @@ func (n *nomadRuntime) placementBlocked(ctx context.Context) bool {
 	return newest != nil && newest.Status == "blocked"
 }
 
-// PlacementBlocked is runtime.PlacementBlocked: true while the scheduler refuses this
-// workspace's placement, which is a state no amount of waiting resolves.
-func (n *nomadRuntime) PlacementBlocked(ctx context.Context) bool { return n.placementBlocked(ctx) }
+// NeedsResubmit is runtime.StartNeedsResubmit: true while this workspace's current start
+// cannot converge without writing a fresh job — the scheduler refuses the placement, or the
+// allocation failed and Nomad will not retry it (its restart policy is exhausted, which is
+// what a failed image pull leaves behind). Both read as `starting` from the cluster and
+// neither resolves by waiting, so Start has to re-submit for the workspace to be usable
+// again. Measured 2026-12-09: a workspace whose pull had failed once stayed unstartable,
+// because every Start answered "already converging" and returned.
+func (n *nomadRuntime) NeedsResubmit(ctx context.Context) bool {
+	if n.placementBlocked(ctx) {
+		return true
+	}
+	allocs, err := n.c.allocations(ctx, n.jobID, true)
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Printf("nomad state: %s: allocations: %v", n.jobID, err)
+		}
+		return false
+	}
+	// The newest allocation speaks for the current start: an earlier failed one must not make
+	// a converging start look dead, and a list stub carries no generation to filter on (Nomad
+	// answers these without the embedded job — measured on 2.1.1).
+	var newest *nomadAllocationListStub
+	for i := range allocs {
+		if newest == nil || allocs[i].CreateTime > newest.CreateTime {
+			newest = &allocs[i]
+		}
+	}
+	return newest != nil && newest.ClientStatus == "failed"
+}
 
 // allocTaskRunning is the half of `running` that keeps a container Nomad has started from
 // passing for an agent that is up: the task has to be in Nomad's running state, not merely
@@ -864,7 +890,7 @@ func (n *nomadRuntime) Start(ctx context.Context) error {
 			// so a start is allowed to do exactly that. Measured 2026-12-09: a workspace
 			// answered `starting` for 30+ minutes after DimensionExhausted, and no start
 			// could deliver the 22g fix because this returned nil.
-			if !n.placementBlocked(ctx) {
+			if !n.NeedsResubmit(ctx) {
 				return nil
 			}
 		} else {

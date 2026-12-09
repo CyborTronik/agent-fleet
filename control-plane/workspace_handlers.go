@@ -614,7 +614,7 @@ func (a workspaceAPI) ensureWorkspaceStartedRTLocked(ctx context.Context, res *r
 		// placement constraint. Measured 2026-12-09: a workspace read `starting` for
 		// 30+ minutes after DimensionExhausted, and Start returned early every time, so
 		// the deployment's fix could not reach it.
-		if pb, ok := rt.(runtime.PlacementBlocked); ok && pb.PlacementBlocked(ctx) {
+		if nr, ok := rt.(runtime.StartNeedsResubmit); ok && nr.NeedsResubmit(ctx) {
 			break
 		}
 		return nil

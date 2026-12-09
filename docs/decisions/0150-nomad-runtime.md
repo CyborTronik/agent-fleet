@@ -244,7 +244,22 @@ for the Agent to answer `/healthz`. The start's output is also kept as
 a client node is exactly what this deployment's operator cannot reach. `make workspace-tests`
 fails if a new pre-exec network call arrives without a cap.
 
-### 12. The workspace job carries the registry's credentials
+### 12. A start that cannot converge re-submits the job
+
+`State()` is derived from the cluster, so two situations read as `starting` for ever: the
+scheduler refuses the placement, and the allocation failed and Nomad will not retry it. Both
+are permanent, and both used to swallow the recovery — the Control Plane's start handler
+answers `starting` without doing anything (a launch is normally converging), and `Start`
+itself returned without writing the job because the job already had a `Count`. Measured
+2026-12-09: a workspace whose image pull had failed once could not be started from the Console
+or the API until its Nomad job was purged by hand.
+
+The adapter answers `NeedsResubmit` (`runtime.StartNeedsResubmit`) for exactly those two: the
+newest evaluation says `blocked`, or the newest allocation is `failed`. A converging start —
+pending or running allocations — is still left alone. A resubmit bumps the start generation,
+which is also what makes `State()` ignore the allocations of the attempt before.
+
+### 13. The workspace job carries the registry's credentials
 
 The docker driver pulls a task's image through the node's daemon and presents no registry
 credentials of its own, so a private image only starts where it is already present. That holds

@@ -1313,3 +1313,47 @@ func TestNomadTaskCarriesRegistryAuth(t *testing.T) {
 		t.Fatal("an auth block appeared without credentials")
 	}
 }
+
+// A start whose allocation FAILED cannot converge either - Nomad will not retry past its
+// restart policy - so State() keeps answering "starting" and Start must write a fresh job.
+// Measured 2026-12-09: a workspace whose image pull had failed once could not be started at
+// all, from the Console or the API, until its Nomad job was purged by hand.
+func TestNomadStartResubmitsAfterAFailedAllocation(t *testing.T) {
+	f := newFakeNomad()
+	f.autoRun = false
+	s := f.server(t)
+	cfg := testNomadConfig(t, s.URL)
+	fac := &nomadFactory{cfg: cfg, c: mustNomadClient(t, s.URL), pins: stubResolver{},
+		poll: time.Millisecond, stopMargin: 50 * time.Millisecond}
+	n := fac.runtimeFor(testWorkspace())
+
+	job := n.buildJob("img:1", 21000, 1)
+	if _, err := n.c.register(context.Background(), job); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	f.mu.Lock()
+	f.allocs["dead"] = &fakeAlloc{id: "dead", jobID: n.jobID, group: nomadGroup, nodeID: "node-1",
+		desired: "run", client: "failed", createTime: time.Now().UnixNano(), taskState: "dead", job: f.jobs[n.jobID]}
+	f.mu.Unlock()
+
+	if !n.NeedsResubmit(context.Background()) {
+		t.Fatal("a failed allocation did not ask for a resubmit: the workspace would stay unstartable")
+	}
+	if err := n.Start(context.Background()); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	f.mu.Lock()
+	gen := jobMetaGen(f.jobs[n.jobID])
+	f.mu.Unlock()
+	if gen != "2" {
+		t.Fatalf("start did not re-register after a failed allocation: generation %q, want 2", gen)
+	}
+
+	// A converging start (allocation pending) is still left alone.
+	f.mu.Lock()
+	f.allocs["dead"].client = "pending"
+	f.mu.Unlock()
+	if n.NeedsResubmit(context.Background()) {
+		t.Fatal("a pending allocation asked for a resubmit")
+	}
+}

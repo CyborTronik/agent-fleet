@@ -56,13 +56,14 @@ type Runtime interface {
 // a workspace whose Agent has not answered yet is still a container writing to disk.
 func WorkspaceAlive(state string) bool { return state == "running" || state == "starting" }
 
-// PlacementBlocked is implemented by a runtime whose "starting" state can be permanent
-// because the cluster refuses to place the workspace (no node fits the request, a placement
-// constraint matches nothing, a quota refuses it). "starting" otherwise means "a launch is
-// converging, wait", which is why the CP answers Start early in that state — on a blocked
-// placement that early return also swallows the fix, so the handler asks this instead.
-type PlacementBlocked interface {
-	PlacementBlocked(ctx context.Context) bool
+// StartNeedsResubmit is implemented by a runtime whose "starting" state can be permanent —
+// the cluster refuses the placement (no node fits, a constraint matches nothing, a quota
+// refuses it), or the allocation failed and the cluster will not retry it. "starting"
+// otherwise means "a launch is converging, wait", which is why the CP answers Start early in
+// that state; on these two it also swallows the fix, so the handler asks this instead and
+// lets Start write a fresh job.
+type StartNeedsResubmit interface {
+	NeedsResubmit(ctx context.Context) bool
 }
 
 // runtimeDestroyer tears down everything a Workspace owns that OUTLIVES its container:
