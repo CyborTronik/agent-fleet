@@ -1715,11 +1715,36 @@ func (e *engineRuntimeState) ensureStarted(ctx context.Context) error {
 
 // engineHealthPath is where this engine says whether it is up. "/health" is the default every
 // table written before the image role relied on; the comfy role declares /system_stats.
+//
+// An empty Health falls back to the row's WarmPath before "/health", and that order exists for
+// engines that do not serve /health at all: LiteLLM answers /health/liveliness and
+// /health/readiness and closes /health, so a row that named only its warm path used to fail
+// every readiness probe — the gateway logged "not answering" and handed the session
+// "engine_unavailable" while the engine was serving requests the whole time (measured
+// 2026-12-09 on this cluster's llm row). The warm path is also the better question: it answers
+// only once the engine holds the models a call will name.
 func engineHealthPath(d engineDef) string {
 	if p := strings.TrimSpace(d.Health); p != "" {
 		return p
 	}
 	return "/health"
+}
+
+// engineProbePaths is every path readiness is asked on, in order: the declared health path, then
+// the row's warm path when it is a different one.
+//
+// The second is not decoration. An engine whose front end is not a llama.cpp may not serve
+// /health at all — LiteLLM answers /health/liveliness and /health/readiness and closes /health —
+// and a row that named only /health was reported "not answering" on every call, so the session
+// got engine_unavailable while the engine was serving the request (measured 2026-12-09 on this
+// deployment's llm row). Probing the warm path as well asks the better question anyway: it
+// answers only once the engine holds a model a call can name, which is what the caller needs.
+func engineProbePaths(d engineDef) []string {
+	paths := []string{engineHealthPath(d)}
+	if w := strings.TrimSpace(d.WarmPath); w != "" && w != paths[0] {
+		paths = append(paths, w)
+	}
+	return paths
 }
 
 // engineHealthURL is that path against the engine's own base. Built in one place because the
@@ -1734,17 +1759,32 @@ func engineHealthURL(d engineDef) string {
 // the discovery probe (ADR 0082 decision 7, engine_discover.go) so the two ways an operator
 // learns "that PC is off" say exactly the same sentence.
 func engineExternalUnreachableMsg(d engineDef) string {
+	urls := make([]string, 0, 2)
+	for _, p := range engineProbePaths(d) {
+		urls = append(urls, strings.TrimRight(d.URL, "/")+p)
+	}
 	return fmt.Sprintf("%s is not answering; this engine is externally managed and nothing here can start it",
-		engineHealthURL(d))
+		strings.Join(urls, " or "))
 }
 
 // engineHealthy asks the engine's health endpoint. A short timeout on purpose: while the
 // service is at desired 0 the Cloud Map name does not resolve at all, and that lookup
 // failing fast is the normal case, not an error worth logging.
 func engineHealthy(ctx context.Context, eng *engineRuntimeState) bool {
+	for _, p := range engineProbePaths(eng.def) {
+		if engineHealthyPath(ctx, eng, strings.TrimRight(eng.def.URL, "/")+p) {
+			return true
+		}
+	}
+	return false
+}
+
+// engineHealthyPath asks one readiness URL. Split out so the probe list above can try more than
+// one without copying the request and the status handling.
+func engineHealthyPath(ctx context.Context, eng *engineRuntimeState, url string) bool {
 	c, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(c, http.MethodGet, engineHealthURL(eng.def), nil)
+	req, err := http.NewRequestWithContext(c, http.MethodGet, url, nil)
 	if err != nil {
 		return false
 	}

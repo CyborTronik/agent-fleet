@@ -270,6 +270,20 @@ docker ドライバはノードのデーモン経由でタスクのイメージ�
 露出である。受け入れられない配備は事前 pull を維持し、ノードがイメージを失い得ることを受け入れる
 べきだ。
 
+### 14. エンジンの readiness は `/health` だけで尋ねない
+
+`AF_LLM_URL` はその配備のチャットエンジンをエンジン表の 1 行にし、ゲートウェイは呼び出しの前に
+その行へ起動確認をする。`/health` は llama.cpp のもので、llama.cpp でないゲートウェイはそれを
+提供しないことがある——LiteLLM は `/health/liveliness` と `/health/readiness` に答え、`/health`
+を閉じる——そのため行は「応答なし」と読まれ、実際には要求を処理していたのに、すべてのセッションが
+`engine_unavailable`（「the fleet's own inference engine did not come up in time」）を受け取った。
+2026-12-09 のこのクラスターでの実測：エンジンは `/v1/chat/completions` に直接答えたが、ワーク
+スペースのセッションは答えられず、Control Plane のログには同一の wake 失敗が 26 件あった。
+
+readiness は宣言された health パス**と**、両者が異なるときは行の warm パスでも尋ねる。
+`AF_LLM_HEALTH` は前者を明示する。warm パスを尋ねる方が本来よい問いでもある：呼び出しが名指し
+できるモデルをエンジンが持って初めて答え、この配備はそれを `/models` にしている。
+
 ## 結果
 
 - Docker に対応した client を持つ Nomad クラスターは、Consul も CNI プラグインも無くても Agent Fleet

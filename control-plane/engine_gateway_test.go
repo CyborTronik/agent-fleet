@@ -1453,3 +1453,63 @@ func TestEngineReadyDeadlineWithoutServiceReasonStillWakes(t *testing.T) {
 		})
 	}
 }
+
+// TestEngineHealthPathFallsBackToWarmPath pins the order an engine row without an explicit
+// health path resolves in. It matters for a gateway that does not serve /health at all: LiteLLM
+// answers /health/liveliness and closes /health, so before this fallback the gateway reported
+// the engine as "not answering" on every call and the session received engine_unavailable while
+// the engine served the request (measured 2026-12-09 on this deployment's llm row).
+func TestEngineHealthFallsBackToTheWarmPath(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		def  engineDef
+		want []string
+	}{
+		{"health then warm", engineDef{Health: "/health", WarmPath: "/models"}, []string{"/health", "/models"}},
+		{"one path when they agree", engineDef{Health: "/models", WarmPath: "/models"}, []string{"/models"}},
+		{"default health then warm", engineDef{WarmPath: "/models"}, []string{"/health", "/models"}},
+		{"health alone", engineDef{Health: "/health/readiness"}, []string{"/health/readiness"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := engineProbePaths(tc.def)
+			if strings.Join(got, " ") != strings.Join(tc.want, " ") {
+				t.Fatalf("probe paths = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	// The refusal an externally managed engine answers with names every URL probed.
+	d := engineDef{URL: "http://litellm.internal:4000/", WarmPath: "/models"}
+	msg := engineExternalUnreachableMsg(d)
+	if !strings.Contains(msg, "http://litellm.internal:4000/health") || !strings.Contains(msg, "http://litellm.internal:4000/models") {
+		t.Fatalf("unreachable message names neither probe URL: %q", msg)
+	}
+}
+
+// A front end that closes /health but answers its warm path must read as healthy. LiteLLM is
+// exactly that shape (2026-12-09: /health closes, /health/liveliness and /v1/models answer 200),
+// and while /health was the only probe the gateway reported it "not answering" on every call.
+func TestEngineHealthyAcceptsAWarmPathAnswer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/models" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[{"id":"coding"}]}`))
+			return
+		}
+		// /health: what LiteLLM does — an empty reply, no status line.
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		conn, _, err := hj.Hijack()
+		if err == nil {
+			_ = conn.Close()
+		}
+	}))
+	defer srv.Close()
+	st := &engineRuntimeState{def: engineDef{Key: "llm", URL: srv.URL, Health: "/health", WarmPath: "/models"},
+		apiKey: "local"}
+	if !engineHealthy(context.Background(), st) {
+		t.Fatal("an engine answering only its warm path read as unhealthy")
+	}
+}

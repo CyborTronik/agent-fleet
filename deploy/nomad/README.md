@@ -42,7 +42,10 @@ AF_NOMAD_NETWORK=host               # bridge on a cluster with a CNI plugin; hos
 The rest have defaults and are worth reading in `control-plane/internal/runtime/runtime_nomad.go`:
 `AF_NOMAD_DRIVER` (docker), `AF_NOMAD_PIN_IMAGE` (true), `AF_NOMAD_VOLUME_MODE` (bind),
 `AF_NOMAD_VOLUME_TYPE` (host), `AF_NOMAD_LAYOUT_DRIVER` (none), `AF_NOMAD_HOME_UID` (1000),
-`AF_NOMAD_REGISTRY_VAR` (a Nomad variable holding `registry_user` / `registry_pass`, read at
+`AF_LLM_HEALTH` (the readiness path of the engine `AF_LLM_URL` names — LiteLLM answers
+`/health/liveliness` and closes `/health`, so point it there; readiness also falls back to the
+engine's warm path `/models`, which every OpenAI-compatible gateway answers once a model is
+loadable), `AF_NOMAD_REGISTRY_VAR` (a Nomad variable holding `registry_user` / `registry_pass`, read at
 every start — the preferred home, see below), `AF_NOMAD_REGISTRY_USER` /
 `AF_NOMAD_REGISTRY_PASS` (the same pair from the environment, used only when the variable is
 absent), `AF_NOMAD_REGISTRY_SERVER` (defaults to the image's host),

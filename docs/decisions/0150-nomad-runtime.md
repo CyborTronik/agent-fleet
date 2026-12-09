@@ -287,6 +287,22 @@ The cost is that the credential is visible to anyone who can read jobs, the same
 Control Plane's Nomad token in decision 6; a deployment that cannot accept it should keep the
 pre-pull and accept that a node can lose the image.
 
+### 14. The engine's readiness is asked on more than `/health`
+
+`AF_LLM_URL` makes the deployment's chat engine a row of the engine table, and the gateway asks
+that row whether it is up before every call. `/health` is llama.cpp's; a gateway that is not one
+may not serve it at all — LiteLLM answers `/health/liveliness` and `/health/readiness` and closes
+`/health` — so the row read as "not answering" on every call while it was serving requests the
+whole time, and every session got `engine_unavailable` ("the fleet's own inference engine did not
+come up in time") for a model that was healthy. Measured 2026-12-09 on this cluster: the engine
+answered `/v1/chat/completions` directly, the workspace's session could not, and 26 identical
+wake failures were in the Control Plane's log.
+
+Readiness is now asked on the declared health path **and** on the row's warm path when the two
+differ; `AF_LLM_HEALTH` names the first explicitly. The warm path is the better question anyway:
+it answers only once the engine holds a model a call can name, and it is what this deployment
+sets to `/models`.
+
 ## Consequences
 
 - A Nomad cluster with a Docker-capable client runs Agent Fleet workspaces with no Consul

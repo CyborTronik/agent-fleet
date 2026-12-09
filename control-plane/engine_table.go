@@ -137,12 +137,21 @@ func engineLlmEnvRow() (engineDef, bool) {
 	if url == "" {
 		return engineDef{}, false
 	}
+	// AF_LLM_HEALTH names the readiness path when the gateway in front of the model is not a
+	// llama.cpp: LiteLLM answers /health/liveliness and closes /health, and a row that names
+	// only paths it does not serve reads as "not answering" on every call. Left unset the row
+	// keeps a llama.cpp's /health, and readiness also falls back to the warm path (/models),
+	// which every one of them answers once a model is loadable.
+	health := strings.TrimSpace(envx.Or("AF_LLM_HEALTH", ""))
+	if health == "" {
+		health = "/health"
+	}
 	return engineDef{
 		Key:       "llm",
 		API:       engineAPIChat,
 		Provider:  "llamacpp",
 		URL:       url,
-		Health:    "/health",
+		Health:    health,
 		WarmPath:  "/models",
 		Lifecycle: engineLifecycleExternal,
 	}, true
