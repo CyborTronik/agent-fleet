@@ -62,9 +62,9 @@ grep -q 'AF_START_LOG_DIR=' "$sh" && grep -q 'start.prev.log' "$sh" \
 grep -q 'AF_ENTRYPOINT_STAGE' "$sh" \
   && ok "preparation runs as its own stage (AF_ENTRYPOINT_STAGE)" \
   || bad "no preparation stage: a blocking step can still hold the bind"
-grep -q 'timeout "$EP_BUDGET" bash "$0"' "$sh" \
-  && ok "the preparation stage runs under a wall-clock deadline" \
-  || bad "the preparation stage is not wrapped in timeout"
+grep -q 'ep_end=$(( $(date +%s) + EP_BUDGET ))' "$sh" && grep -q 'kill -KILL "$ep_pid"' "$sh" \
+  && ok "the parent enforces the deadline itself (does not wait for the child to die)" \
+  || bad "deadline is delegated to the child: a step that ignores SIGTERM still holds the bind"
 grep -q 'AF_START_PREP_BUDGET_SEC' "$sh" \
   && ok "AF_START_PREP_BUDGET_SEC bounds the whole preparation" \
   || bad "AF_START_PREP_BUDGET_SEC missing"

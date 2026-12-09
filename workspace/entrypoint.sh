@@ -48,8 +48,30 @@ if [ "${AF_ENTRYPOINT_STAGE:-}" != prep ]; then
   EP_BUDGET="${AF_START_PREP_BUDGET_SEC:-300}"
   [ "$EP_BUDGET" = 0 ] && EP_BUDGET=86400
   echo "[entrypoint] preparing the workspace (budget ${EP_BUDGET}s) ..." >>"$AF_EP_STATE_DIR/start.log" 2>/dev/null || true
-  if ! AF_ENTRYPOINT_STAGE=prep timeout "$EP_BUDGET" bash "$0" "$@" >>"$AF_EP_STATE_DIR/start.log" 2>&1; then
-    echo "[entrypoint] WARN: preparation ended early (budget ${EP_BUDGET}s or a failing step); the Agent starts now and the next start retries" \
+  # The child is waited for, not `timeout`ed: `timeout` SENDS a signal and then waits for the
+  # child to die, so a step that ignores SIGTERM — or sits in an uninterruptible syscall —
+  # holds it for as long as it likes, which is the failure this whole stage exists to stop.
+  # Here the deadline is decided in the parent: past it, the child is signalled and ABANDONED,
+  # killed or not, and the Agent starts.
+  AF_ENTRYPOINT_STAGE=prep bash "$0" "$@" >>"$AF_EP_STATE_DIR/start.log" 2>&1 &
+  ep_pid=$!
+  ep_end=$(( $(date +%s) + EP_BUDGET ))
+  ep_over=0
+  while kill -0 "$ep_pid" 2>/dev/null; do
+    if [ "$(date +%s)" -ge "$ep_end" ]; then
+      ep_over=1
+      kill -TERM "$ep_pid" 2>/dev/null || true
+      sleep 2
+      kill -KILL "$ep_pid" 2>/dev/null || true
+      break
+    fi
+    sleep 1
+  done
+  if [ "$ep_over" = 1 ]; then
+    echo "[entrypoint] WARN: preparation exceeded its ${EP_BUDGET}s budget and was abandoned; the Agent starts now and the next start retries" \
+      >>"$AF_EP_STATE_DIR/start.log" 2>/dev/null || true
+  elif ! wait "$ep_pid"; then
+    echo "[entrypoint] WARN: preparation ended early (a failing step); the Agent starts now and the next start retries" \
       >>"$AF_EP_STATE_DIR/start.log" 2>/dev/null || true
   fi
   if [ -s "$AF_EP_ENV_FILE" ]; then
