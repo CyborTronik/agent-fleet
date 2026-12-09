@@ -577,6 +577,34 @@ func (n *nomadRuntime) State(ctx context.Context) string {
 	return "starting"
 }
 
+// placementBlocked reports whether the scheduler is refusing this job right now, i.e. the
+// job has a Count and will never get an allocation until someone changes it. Read from the
+// job's own evaluations, newest first: Nomad starts a new one per placement attempt, and a
+// blocked one stays blocked until a node's resources change.
+//
+// It is what makes a start able to rescue a workspace: State() is derived from the cluster,
+// so a job nobody can place reads as `starting` for ever, and the CP's start handler used to
+// treat that as a launch already converging and skip Start.
+func (n *nomadRuntime) placementBlocked(ctx context.Context) bool {
+	evals, err := n.c.evaluations(ctx, n.jobID)
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Printf("nomad state: %s: evaluations: %v", n.jobID, err)
+		}
+		return false
+	}
+	for i := len(evals) - 1; i >= 0; i-- {
+		if evals[i].Status != "blocked" {
+			return false
+		}
+	}
+	return len(evals) > 0
+}
+
+// PlacementBlocked is runtime.PlacementBlocked: true while the scheduler refuses this
+// workspace's placement, which is a state no amount of waiting resolves.
+func (n *nomadRuntime) PlacementBlocked(ctx context.Context) bool { return n.placementBlocked(ctx) }
+
 // allocTaskRunning is the half of `running` that keeps a container Nomad has started from
 // passing for an agent that is up: the task has to be in Nomad's running state, not merely
 // placed.
@@ -795,14 +823,23 @@ func (n *nomadRuntime) Start(ctx context.Context) error {
 	}
 	if job != nil {
 		if !job.Stop && groupCount(job, nomadGroup) != 0 {
-			return nil
-		}
-		ok, why, err := n.stopSettled(ctx)
-		if err != nil {
-			return fmt.Errorf("nomad start %s: %w", n.jobID, err)
-		}
-		if !ok {
-			return fmt.Errorf("nomad start %s: the previous stop has not settled (%s); start again once it has", n.jobID, why)
+			// Count 1 and a job the scheduler will not place is not a launch "already
+			// converging": it stays that way until someone changes the job. Re-registering
+			// is the only way a corrected size, image or placement constraint reaches it,
+			// so a start is allowed to do exactly that. Measured 2026-12-09: a workspace
+			// answered `starting` for 30+ minutes after DimensionExhausted, and no start
+			// could deliver the 22g fix because this returned nil.
+			if !n.placementBlocked(ctx) {
+				return nil
+			}
+		} else {
+			ok, why, err := n.stopSettled(ctx)
+			if err != nil {
+				return fmt.Errorf("nomad start %s: %w", n.jobID, err)
+			}
+			if !ok {
+				return fmt.Errorf("nomad start %s: the previous stop has not settled (%s); start again once it has", n.jobID, why)
+			}
 		}
 	}
 	port := jobPort(job)

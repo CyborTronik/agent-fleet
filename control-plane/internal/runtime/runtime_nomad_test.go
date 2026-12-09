@@ -1202,3 +1202,56 @@ func TestNomadFactoryProfile(t *testing.T) {
 		t.Errorf("CostProfile = %+v, want the runtime named so version info does not say local", cp)
 	}
 }
+
+// A job the scheduler refuses stays at Count 1 with no allocation, so State() derives
+// "starting" from the cluster for ever. Start must re-register in that case — that is the
+// only path by which a corrected size, image or placement constraint reaches the workspace —
+// while an ordinary converging start still returns without touching the job.
+func TestNomadStartResubmitsABlockedPlacement(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		evals    []nomadEvaluation
+		register int // how many PUT /v1/jobs calls the start is expected to make
+	}{
+		{"blocked", []nomadEvaluation{{Status: "blocked"}}, 1},
+		{"complete", []nomadEvaluation{{Status: "complete"}}, 0},
+		{"no evaluations yet", nil, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeNomad()
+			f.autoRun = false
+			f.evals = tc.evals
+			s := f.server(t)
+			cfg := testNomadConfig(t, s.URL)
+			fac := &nomadFactory{cfg: cfg, c: mustNomadClient(t, s.URL), pins: stubResolver{},
+				poll: time.Millisecond, stopMargin: 50 * time.Millisecond}
+			n := fac.runtimeFor(testWorkspace())
+
+			// A job with a Count and no allocation: placed, never running.
+			job := n.buildJob("img:1", 21000, 1)
+			if _, err := n.c.register(context.Background(), job); err != nil {
+				t.Fatalf("register: %v", err)
+			}
+			before := len(f.jobs)
+			if err := n.Start(context.Background()); err != nil {
+				t.Fatalf("start: %v", err)
+			}
+			f.mu.Lock()
+			gen := jobMetaGen(f.jobs[n.jobID])
+			f.mu.Unlock()
+			switch tc.register {
+			case 1:
+				if gen != "2" {
+					t.Fatalf("start did not re-register the blocked job: generation %q, want 2", gen)
+				}
+			default:
+				if gen != "1" {
+					t.Fatalf("start re-registered a converging job: generation %q, want 1", gen)
+				}
+			}
+			if got := len(f.jobs); got != before {
+				t.Fatalf("job count %d, want %d", got, before)
+			}
+		})
+	}
+}

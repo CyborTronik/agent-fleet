@@ -56,6 +56,15 @@ type Runtime interface {
 // a workspace whose Agent has not answered yet is still a container writing to disk.
 func WorkspaceAlive(state string) bool { return state == "running" || state == "starting" }
 
+// PlacementBlocked is implemented by a runtime whose "starting" state can be permanent
+// because the cluster refuses to place the workspace (no node fits the request, a placement
+// constraint matches nothing, a quota refuses it). "starting" otherwise means "a launch is
+// converging, wait", which is why the CP answers Start early in that state — on a blocked
+// placement that early return also swallows the fix, so the handler asks this instead.
+type PlacementBlocked interface {
+	PlacementBlocked(ctx context.Context) bool
+}
+
 // runtimeDestroyer tears down everything a Workspace owns that OUTLIVES its container:
 // the home data, and on the cloud adapters the per-membership resources the CP created
 // along the way (ECS service, EFS access points, SSM parameters, EBS volume, snapshot).

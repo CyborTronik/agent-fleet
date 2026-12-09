@@ -608,6 +608,15 @@ func (a workspaceAPI) ensureWorkspaceStartedRTLocked(ctx context.Context, res *r
 		// A launch is already converging (ECS cold pull can take minutes). Calling
 		// Start again would double-drive the service (fresh task def + forced
 		// deployment), so return and let the poller observe the transition.
+		//
+		// Unless the cluster is REFUSING the placement: that never converges, and the
+		// only way out is a fresh submit carrying the corrected size, image or
+		// placement constraint. Measured 2026-12-09: a workspace read `starting` for
+		// 30+ minutes after DimensionExhausted, and Start returned early every time, so
+		// the deployment's fix could not reach it.
+		if pb, ok := rt.(runtime.PlacementBlocked); ok && pb.PlacementBlocked(ctx) {
+			break
+		}
 		return nil
 	}
 	// An unfinished operation on the home (home_operation.go) is the reconciler's to
