@@ -367,6 +367,8 @@ workspace-tests: ## The workspace script gates (ci.yml's workspace-agent job)
 	@# that nothing reaches argv or output, and that a helper failure leaves the CLI
 	@# running without injected auth.
 	@bash -n workspace/bkt-auth-wrapper.sh
+	@bash -n workspace/tea-auth-wrapper.sh
+	@./workspace/tea-auth-wrapper-test.sh
 	@./workspace/bkt-auth-wrapper-test.sh
 	@bash -n workspace/jira-auth-wrapper.sh
 	@./workspace/jira-auth-wrapper-test.sh

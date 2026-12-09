@@ -290,6 +290,7 @@ All under `/usr/local/share/agent-fleet/notes/`:
 | run any AWS command about the user's accounts or resources (reads included), or an AWS command failed with "Unable to locate credentials", an SSO/token error, "could not be found" or `af-aws-exec` exit 3 | `/usr/local/share/agent-fleet/notes/aws.md` |
 | run any Google Cloud command about the user's projects (`gcloud`, Terraform's Google provider, `kubectl` against GKE, a client library), or one failed with no credentials, a reauthentication error, or `af-gcloud-exec` exit 3 | `/usr/local/share/agent-fleet/notes/gcp.md` |
 | act on an `[agent-fleet…]` note or peer envelope, hand off, message a peer, generate an image, add MCP or change agent configuration | `/usr/local/share/agent-fleet/notes/agent-fleet.md` |
+| push a branch or open, edit, comment on or merge a pull request on the deployment's own Gitea (`git.3fun.space`), or a `tea`/`gh` command failed against one | `/usr/local/share/agent-fleet/notes/gitea-prs.md` |
 
 A guide page named here or in a topic file is named by its site URL, which has to resolve to a
 page (and heading) of the guide, and any topic file named here has to exist in the image —

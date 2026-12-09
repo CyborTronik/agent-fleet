@@ -37,6 +37,7 @@ The tables list the tools provided by the workspace image, their versions, and t
 
 | Tool | Purpose | Version | Licence |
 |---|---|---|---|
+| [Gitea CLI (`tea`)](https://gitea.com/gitea/tea) | Gitea command-line access with the self-hosted Git hosting connection | `0.14.2` | [MIT](https://gitea.com/gitea/tea/src/branch/main/LICENSE) |
 | [GitHub CLI (`gh`)](https://github.com/cli/cli) | GitHub command-line access with the Git hosting connection | `2.106.1` | [MIT](https://github.com/cli/cli/blob/v2.106.1/LICENSE) |
 | [Bitbucket CLI (`bkt`)](https://github.com/avivsinai/bitbucket-cli) | Bitbucket pull requests and pipelines with the Git hosting connection | `0.41.1` | [MIT](https://github.com/avivsinai/bitbucket-cli/blob/v0.41.1/LICENSE) |
 | [Jira CLI (`jira`)](https://github.com/ankitpokhrel/jira-cli) | Jira issues with the issue tracker connection | `1.7.0` | [MIT](https://github.com/ankitpokhrel/jira-cli/blob/v1.7.0/LICENSE) |

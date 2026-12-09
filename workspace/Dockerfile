@@ -442,6 +442,28 @@ RUN set -eux; \
     rm -rf /tmp/bkt; \
     /usr/local/libexec/bkt --version
 
+# Gitea CLI (tea, gitea.com/gitea/tea): the Gitea counterpart of gh, for the PR/issue work a
+# deployment whose Git host is a self-hosted Gitea cannot do with gh at all (gh speaks only to
+# api.github.com). The real binary goes to /usr/local/libexec/tea and /usr/local/bin/tea is the
+# transparent-auth wrapper (tea-auth-wrapper.sh): tea has no token environment variable, so the
+# wrapper writes ~/.config/tea/config.yml from the same credential helper git uses, on every
+# call — nothing has to be logged in by hand, and a rotated token is picked up next call. The
+# tarball's checksum must match the release's checksums.txt or the build fails. Bump TEA_VERSION
+# to upgrade (docs/build/08 §8.3).
+ARG TEA_VERSION=0.14.2
+RUN set -eux; \
+    arch="$(dpkg --print-architecture)"; \
+    case "$arch" in amd64) teaarch=amd64 ;; arm64) teaarch=arm64 ;; *) echo "unsupported arch: $arch" >&2; exit 1 ;; esac; \
+    asset="tea-${TEA_VERSION}-linux-${teaarch}"; \
+    base="https://gitea.com/gitea/tea/releases/download/v${TEA_VERSION}"; \
+    mkdir /tmp/tea; \
+    curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors "${base}/${asset}" -o "/tmp/tea/${asset}"; \
+    curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors "${base}/checksums.txt" -o /tmp/tea/checksums.txt; \
+    (cd /tmp/tea && awk -v a="${asset}" '$2 == a { print; n++ } END { exit n != 1 }' checksums.txt >sum && sha256sum -c sum); \
+    install -D -m 0755 "/tmp/tea/${asset}" /usr/local/libexec/tea; \
+    rm -rf /tmp/tea; \
+    /usr/local/libexec/tea --version
+
 # gitleaks (gitleaks/gitleaks): scans a repository's history or working tree for committed
 # credentials, so a session can check before it pushes. Only the binary is installed; nothing
 # runs it and no hook is placed in a member's repositories. It is built from the pinned upstream
@@ -920,6 +942,7 @@ COPY --from=agentbuild /out/workspace-agent /usr/local/bin/workspace-agent
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 # gh transparent-auth wrapper (real binary in /usr/local/libexec/gh); see docs/build/08 §8.3.
 COPY gh-auth-wrapper.sh /usr/local/bin/gh
+COPY tea-auth-wrapper.sh /usr/local/bin/tea
 # bkt (Bitbucket CLI) transparent-auth wrapper, same idea (real binary in /usr/local/libexec/bkt).
 COPY bkt-auth-wrapper.sh /usr/local/bin/bkt
 # jira (Jira CLI) transparent-auth wrapper, same idea (real binary in /usr/local/libexec/jira).
